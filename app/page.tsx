@@ -447,7 +447,7 @@ export default function App() {
 
   if (!username) {
     return (
-      <div className="flex flex-col h-[100dvh] w-full max-w-md mx-auto bg-primary-950 px-5 py-6 overflow-y-auto">
+      <div className="flex flex-col h-full w-full max-w-md mx-auto bg-primary-950 px-5 py-6 overflow-y-auto">
          <div className="bg-primary-900 w-full rounded-3xl border border-primary-800 p-7 shadow-2xl relative overflow-hidden my-auto flex-shrink-0">
             <div className="absolute -top-12 -right-12 w-32 h-32 bg-primary-500/10 rounded-full blur-3xl"></div>
             <div className="flex flex-col items-center mb-6 relative z-10">
@@ -551,7 +551,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex flex-col h-screen w-full max-w-md mx-auto bg-primary-950 shadow-2xl relative overflow-hidden text-primary-100">
+    <div className="flex flex-col h-full w-full max-w-md mx-auto bg-primary-950 shadow-2xl relative overflow-hidden text-primary-100">
       <OfflineIndicator />
       <header className="bg-primary-950/95 backdrop-blur z-10 px-4 safe-area-pt pb-4 border-b border-primary-900">
         <div className="flex justify-between items-center mb-4 gap-2">
