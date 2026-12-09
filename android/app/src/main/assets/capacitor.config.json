@@ -1,0 +1,14 @@
+{
+	"appId": "com.vinyllens.app",
+	"appName": "Vinyl Companion",
+	"webDir": "cap-www",
+	"server": {
+		"url": "https://ais-pre-ztpm2vgmvk2uzf4j3bwaom-16700230179.europe-west2.run.app",
+		"cleartext": false,
+		"androidScheme": "https"
+	},
+	"android": {
+		"backgroundColor": "#09090b",
+		"allowMixedContent": false
+	}
+}

@@ -1,0 +1,8 @@
+{
+  "name": "VinylLens",
+  "description": "A mobile-first record collection manager that visualizes Discogs stats and uses Gemini AI to curate playlists from your library.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

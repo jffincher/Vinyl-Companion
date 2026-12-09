@@ -1,0 +1,38 @@
+{
+  "packageId": "com.vinyllens.app",
+  "host": "ais-pre-ztpm2vgmvk2uzf4j3bwaom-16700230179.europe-west2.run.app",
+  "name": "Vinyl Companion",
+  "launcherName": "Vinyl Companion",
+  "display": "standalone",
+  "themeColor": "#09090B",
+  "themeColorDark": "#09090B",
+  "navigationColor": "#09090B",
+  "navigationColorDark": "#09090B",
+  "navigationDividerColor": "#09090B",
+  "navigationDividerColorDark": "#09090B",
+  "backgroundColor": "#09090B",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://ais-pre-ztpm2vgmvk2uzf4j3bwaom-16700230179.europe-west2.run.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ais-pre-ztpm2vgmvk2uzf4j3bwaom-16700230179.europe-west2.run.app/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android/upload-keystore.jks",
+    "alias": "vinyllens"
+  },
+  "appVersionCode": 1,
+  "appVersionName": "1.0.0",
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://ais-pre-ztpm2vgmvk2uzf4j3bwaom-16700230179.europe-west2.run.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "minSdkVersion": 24,
+  "orientation": "portrait"
+}

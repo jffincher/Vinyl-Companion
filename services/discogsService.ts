@@ -1,0 +1,460 @@
+import { RecordItem } from '../types';
+
+const MAX_RETRIES = 3;
+
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function callDiscogsProxy(
+  payload: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<Response | null> {
+  if (signal?.aborted) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null;
+  }
+  try {
+    return await fetch('/api/discogs', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export const fetchDiscogsCollection = async (
+  username: string, 
+  token?: string,
+  onProgress?: (message: string) => void,
+  existingCollection: RecordItem[] = []
+): Promise<RecordItem[]> => {
+  let newItems: RecordItem[] = [];
+  let page = 1;
+  let hasMore = true;
+  let totalPages = 0;
+
+  const cleanUsername = username.trim();
+  const cleanToken = token?.trim() || undefined;
+
+  const requestDelay = cleanToken ? 1050 : 2200; 
+
+  const existingIds = new Set(existingCollection.map(item => item.id));
+
+  try {
+    while (hasMore) {
+      let attempt = 0;
+      let success = false;
+
+      while (attempt < MAX_RETRIES && !success) {
+        try {
+          if (onProgress) {
+            const progressMsg = totalPages > 0 
+              ? `Syncing page ${page} of ${totalPages}... (${newItems.length + existingCollection.length} total)` 
+              : `Accessing collection (page ${page})...`;
+            onProgress(progressMsg);
+          }
+
+          if (page > 1 || attempt > 0) await delay(requestDelay);
+
+          const response = await callDiscogsProxy({
+            action: 'collection',
+            username: cleanUsername,
+            page,
+            token: cleanToken,
+          });
+
+          if (!response) {
+            const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+            throw new Error(
+              offline
+                ? "You appear to be offline. Could not connect to Discogs."
+                : "Could not reach the Discogs proxy right now."
+            );
+          }
+
+          if (!response.ok) {
+            if (response.status === 429) {
+              const waitTime = 10000 * (attempt + 1);
+              await delay(waitTime);
+              attempt++;
+              continue;
+            }
+            if (response.status === 404) throw new Error("Discogs user not found. Please check the username.");
+            if (response.status === 401) throw new Error("Invalid API token. Please check your Discogs settings.");
+            if (response.status === 403) throw new Error("This collection is private. You need a valid API token to view it.");
+            throw new Error(`Discogs API error: ${response.status}`);
+          }
+
+          const data = await response.json();
+          if (data.pagination) totalPages = data.pagination.pages;
+
+          const releases = data.releases || [];
+          if (releases.length === 0) {
+            hasMore = false;
+            success = true;
+            break;
+          }
+
+          const pageItems = releases.map((item: any) => {
+            const info = item.basic_information;
+            if (!info) return null;
+
+            const formatsList = info.formats || [];
+            let format = "Unknown";
+            if (formatsList.length > 0) {
+              const allFmtParts: string[] = [];
+              formatsList.forEach((fmt: any) => {
+                const parts = [
+                  fmt.name,
+                  ...(Array.isArray(fmt.descriptions) ? fmt.descriptions : []),
+                  fmt.text
+                ].filter(Boolean);
+                if (parts.length > 0) {
+                  allFmtParts.push(parts.join(', '));
+                }
+              });
+              format = allFmtParts.length > 0 ? allFmtParts.join('; ') : "Vinyl";
+            }
+            const artist = info.artists?.map((a: any) => a.name).join(', ') || "Unknown Artist";
+
+            const rawCover = info.cover_image || info.thumb || '';
+            const coverImage = typeof rawCover === 'string' && rawCover.startsWith('http://')
+              ? rawCover.replace(/^http:\/\//i, 'https://')
+              : rawCover;
+
+            return {
+              id: item.id,
+              releaseId: info.id,
+              title: info.title || "Untitled",
+              artist: artist,
+              year: info.year || 0,
+              genre: info.genres || [],
+              styles: info.styles || [],
+              format: format,
+              coverImage,
+              addedDate: item.date_added
+            };
+          }).filter((item: any): item is RecordItem => item !== null);
+
+          const uniqueNewItems = pageItems.filter((item: RecordItem) => !existingIds.has(item.id));
+          
+          if (uniqueNewItems.length > 0) newItems = [...newItems, ...uniqueNewItems];
+
+          if (uniqueNewItems.length === 0 && existingCollection.length > 0 && page > 1) {
+            hasMore = false;
+          } else if (page < totalPages) {
+            page++;
+          } else {
+            hasMore = false;
+          }
+          
+          success = true;
+        } catch (error: any) {
+          if (attempt === MAX_RETRIES - 1) throw error;
+          attempt++;
+          await delay(2000 * attempt);
+        }
+      }
+    }
+  } catch (err: any) {
+    if (newItems.length > 0) {
+        const merged = [...newItems, ...existingCollection];
+        const uniqueMap = new Map();
+        merged.forEach(item => uniqueMap.set(item.id, item));
+        return Array.from(uniqueMap.values());
+    }
+    throw err;
+  }
+
+  const merged = [...newItems, ...existingCollection];
+  const uniqueMap = new Map();
+  merged.forEach(item => uniqueMap.set(item.id, item));
+  return Array.from(uniqueMap.values());
+};
+
+export interface PriceSuggestions {
+  min: number;
+  median: number;
+  max: number;
+  currency: string;
+  source?: 'price_guide' | 'listing';
+  fetchedAt?: number;
+}
+
+const USD_RATES: Record<string, number> = {
+  USD: 1,
+  GBP: 1.27,
+  EUR: 1.08,
+  CAD: 0.72,
+  AUD: 0.65,
+  JPY: 0.0066,
+  CHF: 1.13,
+  SEK: 0.092,
+};
+
+export const convertCurrency = (
+  amount: number,
+  fromCurrency: string = 'USD',
+  toCurrency: 'USD' | 'GBP' = 'USD'
+): number => {
+  if (!Number.isFinite(amount)) return 0;
+  const from = (fromCurrency || 'USD').toUpperCase();
+  if (from === toCurrency) return Math.round(amount);
+
+  const fromToUsd = USD_RATES[from] ?? 1;
+  const usdAmount = amount * fromToUsd;
+  const targetRate = USD_RATES[toCurrency] ?? 1;
+  return Math.round(usdAmount / targetRate);
+};
+
+function detectCurrencyCode(rawVal: unknown): string {
+  if (typeof rawVal !== 'string') return 'USD';
+  if (rawVal.includes('£') || /\bGBP\b/i.test(rawVal)) return 'GBP';
+  if (rawVal.includes('€') || /\bEUR\b/i.test(rawVal)) return 'EUR';
+  if (/CA\$|CAD/i.test(rawVal)) return 'CAD';
+  if (/A\$|AUD/i.test(rawVal)) return 'AUD';
+  if (rawVal.includes('¥') || /\bJPY\b/i.test(rawVal)) return 'JPY';
+  if (/\bCHF\b/i.test(rawVal)) return 'CHF';
+  if (/\bSEK\b/i.test(rawVal)) return 'SEK';
+  return 'USD';
+}
+
+function parseDiscogsCurrencyValue(val: unknown): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (typeof val !== 'string') return 0;
+
+  const cleaned = val.replace(/[^0-9.,]/g, '').trim();
+  if (!cleaned) return 0;
+
+  // Handle European format like "1.234,56" vs US/UK format "1,234.56"
+  if (cleaned.includes(',') && cleaned.includes('.')) {
+    if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+      return parseFloat(cleaned.replace(/\./g, '').replace(',', '.')) || 0;
+    }
+    return parseFloat(cleaned.replace(/,/g, '')) || 0;
+  }
+
+  if (cleaned.includes(',') && !cleaned.includes('.')) {
+    const parts = cleaned.split(',');
+    if (parts[parts.length - 1].length <= 2) {
+      return parseFloat(cleaned.replace(',', '.')) || 0;
+    }
+    return parseFloat(cleaned.replace(/,/g, '')) || 0;
+  }
+
+  return parseFloat(cleaned) || 0;
+}
+
+export const fetchReleasePriceSuggestions = async (
+  releaseId: number,
+  token: string,
+  signal?: AbortSignal
+): Promise<PriceSuggestions | null> => {
+  const cleanToken = token?.trim().replace(/[^\x21-\x7E]/g, '');
+  if (!cleanToken || !releaseId) return null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) return null;
+    try {
+      const response = await callDiscogsProxy(
+        {
+          action: 'price_suggestions',
+          releaseId,
+          token: cleanToken,
+        },
+        signal
+      );
+
+      if (!response) {
+        if (signal?.aborted || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+          return null;
+        }
+        if (attempt === 0) {
+          await delay(800);
+          continue;
+        }
+        return null;
+      }
+
+      if (response.status === 429) {
+        const retryAfter = Math.min(15, parseInt(response.headers.get('Retry-After') || '5', 10) || 5);
+        await delay(retryAfter * 1000 + 300);
+        continue;
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        throw new Error('Invalid or unauthorized Discogs API token.');
+      }
+
+      if (response.ok) {
+        const data = await response.json();
+        const entries = Object.entries(data || {}).filter(
+          ([, v]: [string, any]) => v && typeof v.value === 'number' && v.value > 0
+        ) as [string, { value: number; currency?: string }][];
+
+        if (entries.length > 0) {
+          const values = entries.map(([, v]) => v.value).sort((a, b) => a - b);
+          const vgPlus = entries.find(([grade]) => grade.includes('Very Good Plus'))?.[1]?.value;
+          const nm = entries.find(([grade]) => grade.includes('Near Mint'))?.[1]?.value;
+          const vg = entries.find(([grade]) => grade === 'Very Good (VG)')?.[1]?.value;
+          const medianVal = vgPlus ?? nm ?? vg ?? values[Math.floor(values.length / 2)];
+          const currency = entries[0]?.[1]?.currency || 'USD';
+
+          return {
+            min: Math.round(values[0] * 100) / 100,
+            median: Math.round(medianVal * 100) / 100,
+            max: Math.round(values[values.length - 1] * 100) / 100,
+            currency,
+            source: 'price_guide',
+            fetchedAt: Date.now(),
+          };
+        }
+      }
+
+      // Fallback: check active marketplace stats (lowest listing price) if price suggestions are empty
+      const statsRes = await callDiscogsProxy(
+        {
+          action: 'marketplace_stats',
+          releaseId,
+          token: cleanToken,
+        },
+        signal
+      );
+
+      if (statsRes?.ok) {
+        const statsData = await statsRes.json();
+        const lowest = statsData?.lowest_price?.value;
+        if (typeof lowest === 'number' && lowest > 0) {
+          return {
+            min: Math.round(lowest * 0.85 * 100) / 100,
+            median: Math.round(lowest * 100) / 100,
+            max: Math.round(lowest * 1.45 * 100) / 100,
+            currency: statsData?.lowest_price?.currency || 'USD',
+            source: 'listing',
+            fetchedAt: Date.now(),
+          };
+        }
+      }
+
+      return null;
+    } catch (err: any) {
+      if (signal?.aborted || err?.name === 'AbortError') return null;
+      if (err?.message?.includes('unauthorized') || err?.message?.includes('Invalid')) {
+        throw err;
+      }
+      if (attempt === 0) await delay(800);
+    }
+  }
+
+  return null;
+};
+
+export const fetchCollectionValue = async (
+  username: string,
+  token: string,
+  signal?: AbortSignal
+): Promise<PriceSuggestions | null> => {
+  const cleanToken = token?.trim().replace(/[^\x21-\x7E]/g, '');
+  if (!cleanToken || !username) return null;
+  
+  try {
+    const response = await callDiscogsProxy(
+      {
+        action: 'collection_value',
+        username: username.trim(),
+        token: cleanToken,
+      },
+      signal
+    );
+    
+    if (!response || !response.ok) return null;
+    
+    const data = await response.json();
+    const detectedCurrency = detectCurrencyCode(data.median || data.minimum || data.maximum);
+
+    return {
+      min: parseDiscogsCurrencyValue(data.minimum),
+      median: parseDiscogsCurrencyValue(data.median),
+      max: parseDiscogsCurrencyValue(data.maximum),
+      currency: detectedCurrency,
+    };
+  } catch {
+    return null;
+  }
+};
+
+export const getEstimateData = (item: RecordItem) => {
+  // Placeholder estimate only used when a record has not yet been scanned against live Discogs pricing
+  const base = (item.id % 50) + 15; 
+  const ageMultiplier = item.year > 0 && item.year < 1980 ? 1.8 : (item.year > 0 && item.year < 2000 ? 1.4 : 1);
+  const estimatedMedian = Math.floor(base * 1.2 * ageMultiplier);
+  
+  return { 
+    min: Math.floor(estimatedMedian * 0.6), 
+    median: estimatedMedian, 
+    max: Math.floor(estimatedMedian * 2.5) 
+  };
+};
+
+export const parseDurationToSeconds = (duration: string): number => {
+  if (!duration || typeof duration !== 'string') return 0;
+  const parts = duration.trim().split(':').map(p => Number(p.trim()));
+  if (parts.some(n => !Number.isFinite(n) || n < 0)) return 0;
+  if (parts.length === 2) {
+    return Math.round((parts[0] * 60) + parts[1]);
+  } else if (parts.length === 3) {
+    return Math.round((parts[0] * 3600) + (parts[1] * 60) + parts[2]);
+  }
+  return 0;
+};
+
+export const fetchReleaseDetails = async (releaseId: number, token?: string): Promise<any | null> => {
+  if (!releaseId) return null;
+  let attempts = 0;
+  while (attempts < MAX_RETRIES) {
+    try {
+      const response = await callDiscogsProxy({
+        action: 'release_details',
+        releaseId,
+        token: token?.trim() || undefined,
+      });
+      
+      if (!response) return null;
+
+      if (response.status === 429) {
+        const retryAfter = parseInt(response.headers.get('Retry-After') || '10', 10) || 10;
+        await delay(retryAfter * 1000 + 1000);
+        attempts++;
+        continue;
+      }
+
+      if (!response.ok) return null;
+      
+      const data = await response.json();
+      
+      const rawLabels: string[] = Array.isArray(data.labels)
+        ? data.labels.map((l: any) => l?.name).filter((n: unknown): n is string => typeof n === 'string' && n.trim().length > 0)
+        : [];
+
+      return {
+        labels: Array.from(new Set(rawLabels)),
+        tracklist: Array.isArray(data.tracklist)
+          ? data.tracklist.map((t: any) => ({
+              position: t.position || '',
+              title: t.title || 'Untitled Track',
+              duration: t.duration || ''
+            }))
+          : [],
+        notes: data.notes
+      };
+    } catch {
+      attempts++;
+      if (attempts < MAX_RETRIES) await delay(1000 * attempts);
+    }
+  }
+  return null;
+};
