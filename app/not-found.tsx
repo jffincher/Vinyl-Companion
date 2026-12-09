@@ -9,7 +9,7 @@ export default function NotFound() {
       flexDirection: 'column', 
       alignItems: 'center', 
       justifyContent: 'center', 
-      height: '100vh', 
+      height: '100%',
       backgroundColor: '#1e0836', 
       color: '#f3e8ff', 
       fontFamily: 'sans-serif',

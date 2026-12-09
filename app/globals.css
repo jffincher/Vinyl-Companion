@@ -17,6 +17,17 @@ body {
   inset: 0;
 }
 
+#nl-badge-frame {
+  top: env(safe-area-inset-top, 0px);
+  bottom: auto !important;
+}
+
+@media (max-width: 880px) {
+  body:has(> #nl-badge-frame[data-nl-ready]) {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 56px);
+  }
+}
+
 /* Hide scrollbar for Chrome, Safari and Opera */
 .no-scrollbar::-webkit-scrollbar {
     display: none;
