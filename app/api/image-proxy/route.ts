@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { checkRateLimit } from "../../../lib/rateLimit";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
 const ALLOWED_EXACT_HOSTS = new Set([
   "i.discogs.com",
   "st.discogs.com",
@@ -20,6 +23,58 @@ const ALLOWED_RASTER_IMAGE_TYPES = new Set([
   "image/gif",
   "image/avif",
 ]);
+
+function detectRasterImageMime(bytes: Uint8Array): string | null {
+  if (bytes.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  // GIF: GIF87a / GIF89a
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38
+  ) {
+    return "image/gif";
+  }
+  // WEBP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  // AVIF: ....ftypavif / ....ftypavis
+  if (
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70 &&
+    bytes[8] === 0x61 &&
+    bytes[9] === 0x76 &&
+    bytes[10] === 0x69
+  ) {
+    return "image/avif";
+  }
+  return null;
+}
 
 function isPrivateOrLocalHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
@@ -78,19 +133,41 @@ function isAllowedImageUrl(rawUrl: string): URL | null {
   }
 }
 
+async function fetchWithHeaderProfile(
+  url: string,
+  useBrowserHeaders: boolean
+): Promise<Response> {
+  const headers: Record<string, string> = useBrowserHeaders
+    ? {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "image/avif,image/webp,image/apng,image/png,image/jpeg,image/gif,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+      }
+    : {
+        "User-Agent": "VinylCompanionApp/1.0 (+https://vinyllens.app)",
+        Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5",
+      };
+
+  return fetch(url, {
+    method: "GET",
+    redirect: "manual",
+    signal: AbortSignal.timeout(12000),
+    headers,
+  });
+}
+
 async function fetchSafeImage(initialUrl: URL): Promise<Response> {
   let currentUrl = initialUrl;
 
   for (let hop = 0; hop < 4; hop++) {
-    const res = await fetch(currentUrl.toString(), {
-      method: "GET",
-      redirect: "manual",
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        "User-Agent": "VinylLensApp/1.0",
-        Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5",
-      },
-    });
+    // Use browser-compatible headers for Discogs CDN (behind Cloudflare); fall back if rejected
+    const preferBrowserHeaders = currentUrl.hostname.toLowerCase().endsWith("discogs.com");
+    let res = await fetchWithHeaderProfile(currentUrl.toString(), preferBrowserHeaders);
+
+    if (res.status === 403 || res.status === 429 || res.status === 503) {
+      res = await fetchWithHeaderProfile(currentUrl.toString(), !preferBrowserHeaders);
+    }
 
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
@@ -113,7 +190,7 @@ async function fetchSafeImage(initialUrl: URL): Promise<Response> {
 }
 
 export async function GET(request: NextRequest) {
-  const rate = checkRateLimit(request, "image-proxy", 240, 60_000);
+  const rate = checkRateLimit(request, "image-proxy", 1500, 60_000);
   if (!rate.allowed) {
     return NextResponse.json(
       { error: "Too many image requests. Please slow down." },
@@ -126,7 +203,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Missing url parameter" }, { status: 400 });
   }
 
-  const parsedUrl = isAllowedImageUrl(rawUrl);
+  const normalizedUrl = rawUrl.startsWith("http://")
+    ? rawUrl.replace(/^http:\/\//i, "https://")
+    : rawUrl;
+
+  const parsedUrl = isAllowedImageUrl(normalizedUrl);
   if (!parsedUrl) {
     return NextResponse.json({ error: "Unsupported or disallowed image URL" }, { status: 400 });
   }
@@ -140,25 +221,37 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const rawContentType = (upstream.headers.get("content-type") || "image/jpeg")
-      .split(";")[0]
-      .trim()
-      .toLowerCase();
-
-    if (!ALLOWED_RASTER_IMAGE_TYPES.has(rawContentType)) {
-      return NextResponse.json({ error: "Unsupported image content type" }, { status: 415 });
-    }
-
     const buffer = await upstream.arrayBuffer();
     if (buffer.byteLength > 10 * 1024 * 1024) {
       return NextResponse.json({ error: "Image exceeds maximum allowed size" }, { status: 413 });
     }
 
-    return new NextResponse(buffer, {
+    const bytes = new Uint8Array(buffer);
+    const rawContentType = (upstream.headers.get("content-type") || "")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+
+    let resolvedContentType: string | null = ALLOWED_RASTER_IMAGE_TYPES.has(rawContentType)
+      ? rawContentType
+      : null;
+
+    if (!resolvedContentType && (!rawContentType || rawContentType.includes("octet-stream"))) {
+      resolvedContentType = detectRasterImageMime(bytes);
+    }
+
+    if (!resolvedContentType) {
+      return NextResponse.json({ error: "Unsupported image content type" }, { status: 415 });
+    }
+
+    return new NextResponse(bytes, {
       status: 200,
       headers: {
-        "Content-Type": rawContentType,
-        "Cache-Control": "public, max-age=86400",
+        "Content-Type": resolvedContentType,
+        "Cache-Control": "private, max-age=86400, stale-while-revalidate=604800",
+        "CDN-Cache-Control": "no-store",
+        "Netlify-CDN-Cache-Control": "no-store",
+        Vary: "Origin",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
       },

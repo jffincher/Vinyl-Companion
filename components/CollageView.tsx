@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { Capacitor } from '@capacitor/core';
 import { RecordItem } from '../types';
 import { triggerHaptic } from '../services/haptics';
-import { Download, Shuffle, ArrowLeftRight, LayoutGrid, Check, Image as ImageIcon } from 'lucide-react';
+import { Download, Shuffle, ArrowLeftRight, LayoutGrid, Check, Image as ImageIcon, RefreshCw } from 'lucide-react';
 
 interface CollageViewProps {
   collection: RecordItem[];
@@ -71,10 +71,49 @@ function computeExportMetrics(rows: number, cols: number, gapPreset: GapPreset, 
   return metrics;
 }
 
-function getProxiedCoverUrl(url: string): string {
+function normalizeCoverUrl(url: string): string {
   if (!url) return '';
-  if (url.startsWith('data:') || url.startsWith('/')) return url;
-  return `/api/image-proxy?url=${encodeURIComponent(url)}`;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('http://')) {
+    return trimmed.replace(/^http:\/\//i, 'https://');
+  }
+  return trimmed;
+}
+
+function getProxiedCoverUrl(url: string): string {
+  const normalized = normalizeCoverUrl(url);
+  if (!normalized) return '';
+  if (normalized.startsWith('data:') || normalized.startsWith('/')) return normalized;
+  return `/api/image-proxy?url=${encodeURIComponent(normalized)}`;
+}
+
+function loadImageElement(
+  src: string,
+  options?: { crossOrigin?: 'anonymous'; referrerPolicy?: ReferrerPolicy }
+): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    if (options?.crossOrigin) {
+      img.crossOrigin = options.crossOrigin;
+    }
+    if (options?.referrerPolicy) {
+      img.referrerPolicy = options.referrerPolicy;
+    }
+    const timer = window.setTimeout(() => {
+      img.onload = null;
+      img.onerror = null;
+      resolve(null);
+    }, 15000);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = src;
+  });
 }
 
 function drawFallbackTile(
@@ -154,11 +193,15 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
 
   const [loadedCount, setLoadedCount] = useState<number>(0);
   const [totalUniqueCovers, setTotalUniqueCovers] = useState<number>(0);
+  const [failedCount, setFailedCount] = useState<number>(0);
+  const [isLoadingCovers, setIsLoadingCovers] = useState<boolean>(false);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const imageCacheRef = useRef<Map<string, HTMLImageElement | 'error'>>(new Map());
+  const exportSafeCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const previewOnlyCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
   const showStatus = useCallback((msg: string) => {
     setStatusMessage(msg);
@@ -252,13 +295,14 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
     [rows, cols, gapPreset, showCaption]
   );
 
-  // Render preview canvas whenever cache updates or grid config changes
+  // Render canvas from cached sleeve images
   const paintCanvas = useCallback(
     (
       canvas: HTMLCanvasElement,
       targetRows: number,
       targetCols: number,
-      metrics: ReturnType<typeof computeExportMetrics>
+      metrics: ReturnType<typeof computeExportMetrics>,
+      allowPreviewOnly: boolean
     ) => {
       canvas.width = metrics.width;
       canvas.height = metrics.height;
@@ -281,8 +325,11 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
             continue;
           }
 
-          const cached = record.coverImage ? imageCacheRef.current.get(record.coverImage) : undefined;
-          if (cached && cached !== 'error') {
+          const cached = record.coverImage
+            ? exportSafeCacheRef.current.get(record.coverImage) ||
+              (allowPreviewOnly ? previewOnlyCacheRef.current.get(record.coverImage) : undefined)
+            : undefined;
+          if (cached) {
             drawCoverImage(ctx, cached, x, y, metrics.tSize);
           } else {
             drawFallbackTile(ctx, x, y, metrics.tSize, record, theme);
@@ -323,52 +370,99 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
       height: rows * previewTileSize + Math.max(0, rows - 1) * gap + outerPad * 2 + captionH,
     };
 
-    paintCanvas(canvas, rows, cols, previewMetrics);
+    paintCanvas(canvas, rows, cols, previewMetrics, true);
   }, [rows, cols, gapPreset, showCaption, paintCanvas]);
 
-  // Load any uncached unique sleeve images via the same-origin proxy
+  // Load any uncached unique sleeve images via same-origin proxy, with CORS and direct preview fallbacks
   useEffect(() => {
     let cancelled = false;
     setTotalUniqueCovers(uniqueUrls.length);
 
-    const alreadyLoaded = uniqueUrls.filter((u) => imageCacheRef.current.has(u)).length;
-    setLoadedCount(alreadyLoaded);
+    const countLoaded = () =>
+      uniqueUrls.filter(
+        (u) => exportSafeCacheRef.current.has(u) || previewOnlyCacheRef.current.has(u)
+      ).length;
+
+    setLoadedCount(countLoaded());
+    setFailedCount(0);
     repaintPreview();
 
-    const pending = uniqueUrls.filter((u) => !imageCacheRef.current.has(u));
-    if (pending.length === 0) return;
+    // Retry any URL not yet cached as export-safe
+    const pending = uniqueUrls.filter((u) => !exportSafeCacheRef.current.has(u));
+    if (pending.length === 0) {
+      setIsLoadingCovers(false);
+      return;
+    }
 
-    const loadSingle = (rawUrl: string) =>
-      new Promise<void>((resolve) => {
-        const img = new Image();
-        img.onload = () => {
-          imageCacheRef.current.set(rawUrl, img);
-          resolve();
-        };
-        img.onerror = () => {
-          imageCacheRef.current.set(rawUrl, 'error');
-          resolve();
-        };
-        img.src = getProxiedCoverUrl(rawUrl);
-      });
+    setIsLoadingCovers(true);
+
+    const loadSingle = async (rawUrl: string): Promise<boolean> => {
+      const normalized = normalizeCoverUrl(rawUrl);
+      if (!normalized) return false;
+
+      // 1. Primary: same-origin proxy (canvas export-safe, handles Discogs/CDN)
+      const proxiedImg = await loadImageElement(getProxiedCoverUrl(normalized));
+      if (proxiedImg) {
+        exportSafeCacheRef.current.set(rawUrl, proxiedImg);
+        previewOnlyCacheRef.current.delete(rawUrl);
+        return true;
+      }
+
+      if (cancelled) return false;
+
+      // 2. Fallback: direct browser load with anonymous CORS (canvas export-safe when host sends CORS)
+      if (!normalized.startsWith('/')) {
+        const corsImg = await loadImageElement(normalized, {
+          crossOrigin: 'anonymous',
+          referrerPolicy: 'no-referrer',
+        });
+        if (corsImg) {
+          exportSafeCacheRef.current.set(rawUrl, corsImg);
+          previewOnlyCacheRef.current.delete(rawUrl);
+          return true;
+        }
+      }
+
+      if (cancelled) return false;
+
+      // 3. Visual preview fallback: direct load without CORS if not yet cached for preview
+      if (!previewOnlyCacheRef.current.has(rawUrl) && !normalized.startsWith('/')) {
+        const previewImg = await loadImageElement(normalized, {
+          referrerPolicy: 'no-referrer',
+        });
+        if (previewImg) {
+          previewOnlyCacheRef.current.set(rawUrl, previewImg);
+          return true;
+        }
+      }
+
+      return previewOnlyCacheRef.current.has(rawUrl);
+    };
 
     const loadBatch = async () => {
       const CONCURRENCY = 6;
       let cursor = 0;
+      let failures = 0;
 
       const worker = async () => {
         while (!cancelled && cursor < pending.length) {
           const url = pending[cursor++];
-          await loadSingle(url);
+          const ok = await loadSingle(url);
+          if (!ok && !cancelled) {
+            failures += 1;
+          }
           if (!cancelled) {
-            const count = uniqueUrls.filter((u) => imageCacheRef.current.has(u)).length;
-            setLoadedCount(count);
+            setLoadedCount(countLoaded());
+            setFailedCount(failures);
             repaintPreview();
           }
         }
       };
 
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pending.length) }, worker));
+      if (!cancelled) {
+        setIsLoadingCovers(false);
+      }
     };
 
     loadBatch();
@@ -376,7 +470,7 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
     return () => {
       cancelled = true;
     };
-  }, [uniqueUrls, repaintPreview]);
+  }, [uniqueUrls, repaintPreview, reloadNonce]);
 
   // Repaint preview whenever visual options change
   useEffect(() => {
@@ -432,7 +526,7 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
 
     try {
       const exportCanvas = document.createElement('canvas');
-      paintCanvas(exportCanvas, rows, cols, exportMetrics);
+      paintCanvas(exportCanvas, rows, cols, exportMetrics, false);
 
       const blob = await new Promise<Blob | null>((resolve) =>
         exportCanvas.toBlob(resolve, 'image/jpeg', 0.92)
@@ -478,7 +572,7 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
     }
   };
 
-  const isLoadingImages = loadedCount < totalUniqueCovers;
+  const isLoadingImages = isLoadingCovers && loadedCount < totalUniqueCovers;
 
   return (
     <div className="p-4 pb-24 space-y-5 animate-fade-in bg-primary-950 text-primary-100">
@@ -514,16 +608,31 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
 
       {/* Live Collage Preview Frame */}
       <div className="bg-primary-900/60 border border-primary-800 rounded-2xl p-3 space-y-2.5">
-        <div className="flex items-center justify-between text-xs text-primary-400 px-1">
+        <div className="flex items-center justify-between text-xs text-primary-400 px-1 gap-2">
           <span className="font-semibold flex items-center gap-1.5">
             <ImageIcon className="w-3.5 h-3.5 text-purple-400" />
             Live Preview
           </span>
-          <span className="tabular-nums text-[11px] text-primary-400">
-            {isLoadingImages
-              ? `Loading covers ${loadedCount}/${totalUniqueCovers}`
-              : `${uniqueUrls.length} unique covers ready`}
-          </span>
+          <div className="flex items-center gap-2">
+            {!isLoadingImages && failedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  setReloadNonce((n) => n + 1);
+                }}
+                className="text-[11px] font-bold text-purple-300 hover:text-white flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Retry ({failedCount})
+              </button>
+            )}
+            <span className="tabular-nums text-[11px] text-primary-400">
+              {isLoadingImages
+                ? `Loading covers ${loadedCount}/${totalUniqueCovers}`
+                : `${loadedCount}/${uniqueUrls.length} covers ready`}
+            </span>
+          </div>
         </div>
 
         <div className="w-full max-h-[300px] min-h-[150px] bg-primary-950 rounded-xl border border-primary-800/80 flex items-center justify-center p-2 overflow-hidden">
