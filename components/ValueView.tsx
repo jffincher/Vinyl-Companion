@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { RecordItem } from '../types';
 import {
   fetchReleasePriceSuggestions,
@@ -7,6 +7,8 @@ import {
   fetchCollectionValue,
   getEstimateData,
   convertCurrency,
+  loadCachedLivePrices,
+  saveCachedLivePrices,
 } from '../services/discogsService';
 import { triggerHaptic } from '../services/haptics';
 import { Key, X, ExternalLink, Check, RefreshCw, Disc3, Search, Play, Pause } from 'lucide-react';
@@ -16,52 +18,34 @@ interface ValueViewProps {
   token?: string;
   username?: string;
   onUpdateToken?: (token: string) => void;
+  livePrices?: Record<number, PriceSuggestions>;
+  onUpdateLivePrice?: (releaseId: number, entry: PriceSuggestions) => void;
+  realCollectionValue?: PriceSuggestions | null;
+  isLoadingRealValue?: boolean;
+  isScanning?: boolean;
+  scanPaused?: boolean;
+  scanProgress?: { done: number; total: number };
+  onStartScan?: (force?: boolean) => void;
+  onPauseScan?: () => void;
+  onRefreshRealValue?: () => Promise<void> | void;
 }
 
 type SortMetric = 'median' | 'max' | 'min';
-
-const LIVE_PRICES_STORAGE_KEY = 'vinyllens_live_prices_v1';
-const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
-function loadCachedPrices(): Record<number, PriceSuggestions> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = localStorage.getItem(LIVE_PRICES_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, PriceSuggestions>;
-    const now = Date.now();
-    const valid: Record<number, PriceSuggestions> = {};
-    for (const [idStr, val] of Object.entries(parsed || {})) {
-      const id = Number(idStr);
-      if (
-        Number.isFinite(id) &&
-        val &&
-        typeof val.median === 'number' &&
-        (!val.fetchedAt || now - val.fetchedAt < CACHE_TTL_MS)
-      ) {
-        valid[id] = val;
-      }
-    }
-    return valid;
-  } catch {
-    return {};
-  }
-}
-
-function saveCachedPrices(prices: Record<number, PriceSuggestions>) {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(LIVE_PRICES_STORAGE_KEY, JSON.stringify(prices));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
 
 export const ValueView: React.FC<ValueViewProps> = ({
   collection,
   token: propToken,
   username: propUsername,
   onUpdateToken,
+  livePrices: propLivePrices,
+  onUpdateLivePrice,
+  realCollectionValue: propRealCollectionValue,
+  isLoadingRealValue: propIsLoadingRealValue,
+  isScanning: propIsScanning,
+  scanProgress: propScanProgress,
+  onStartScan,
+  onPauseScan,
+  onRefreshRealValue,
 }) => {
   const [currency, setCurrency] = useState<'USD' | 'GBP'>('USD');
   const [apiToken, setApiToken] = useState<string>(propToken || '');
@@ -71,35 +55,25 @@ export const ValueView: React.FC<ValueViewProps> = ({
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
-  // Live per-release pricing keyed by releaseId (persisted across reloads)
-  const [livePrices, setLivePrices] = useState<Record<number, PriceSuggestions>>(() =>
-    loadCachedPrices()
+  const [localLivePrices, setLocalLivePrices] = useState<Record<number, PriceSuggestions>>(() =>
+    loadCachedLivePrices()
   );
   const [loadingPrices, setLoadingPrices] = useState<Record<number, boolean>>({});
-  const [realCollectionValue, setRealCollectionValue] = useState<PriceSuggestions | null>(null);
-  const [isLoadingRealValue, setIsLoadingRealValue] = useState(false);
+  const [localRealCollectionValue, setLocalRealCollectionValue] = useState<PriceSuggestions | null>(null);
+  const [localIsLoadingRealValue, setLocalIsLoadingRealValue] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [confirmRemoveToken, setConfirmRemoveToken] = useState(false);
   const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
 
-  // Sorting, filtering & background scan controls
   const [sortMetric, setSortMetric] = useState<SortMetric>('median');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAllAssets, setShowAllAssets] = useState<boolean>(false);
-  const [isScanning, setIsScanning] = useState<boolean>(false);
-  const [scanPaused, setScanPaused] = useState<boolean>(false);
-  const [scanProgress, setScanProgress] = useState<{ done: number; total: number }>({
-    done: 0,
-    total: 0,
-  });
 
-  const scanAbortControllerRef = useRef<AbortController | null>(null);
-  const scanRunningRef = useRef<boolean>(false);
-  const livePricesRef = useRef<Record<number, PriceSuggestions>>(livePrices);
-
-  useEffect(() => {
-    livePricesRef.current = livePrices;
-  }, [livePrices]);
+  const livePrices = propLivePrices ?? localLivePrices;
+  const realCollectionValue = propRealCollectionValue !== undefined ? propRealCollectionValue : localRealCollectionValue;
+  const isLoadingRealValue = propIsLoadingRealValue ?? localIsLoadingRealValue;
+  const isScanning = propIsScanning ?? false;
+  const scanProgress = propScanProgress ?? { done: 0, total: collection.length };
 
   const showToast = useCallback((msg: string) => {
     setStatusToast(msg);
@@ -110,35 +84,39 @@ export const ValueView: React.FC<ValueViewProps> = ({
 
   const loadRealCollectionValue = useCallback(
     async (user: string, token: string, signal?: AbortSignal) => {
-      setIsLoadingRealValue(true);
+      if (onRefreshRealValue) {
+        await onRefreshRealValue();
+        return;
+      }
+      setLocalIsLoadingRealValue(true);
       try {
         const val = await fetchCollectionValue(user, token, signal);
-        if (val && !signal?.aborted) setRealCollectionValue(val);
+        if (val && !signal?.aborted) setLocalRealCollectionValue(val);
       } catch {
         // Ignore cancelled or transient collection value fetch errors
       } finally {
-        if (!signal?.aborted) setIsLoadingRealValue(false);
+        if (!signal?.aborted) setLocalIsLoadingRealValue(false);
       }
     },
-    []
+    [onRefreshRealValue]
   );
 
   useEffect(() => {
     const controller = new AbortController();
     if (typeof window !== 'undefined') {
-      const token = propToken || localStorage.getItem('discogs_token') || '';
+      const token = propToken ?? (localStorage.getItem('discogs_token') || '');
       const user = propUsername || localStorage.getItem('discogs_username') || '';
       const savedCurrency = localStorage.getItem('vinyl_currency');
       setCurrency(savedCurrency === 'GBP' ? 'GBP' : 'USD');
       setApiToken(token);
       setTokenInput(token);
 
-      if (token && user && user !== 'Demo Collector') {
+      if (token && user && user !== 'Demo Collector' && propRealCollectionValue === undefined) {
         loadRealCollectionValue(user, token, controller.signal);
       }
     }
     return () => controller.abort();
-  }, [propToken, propUsername, loadRealCollectionValue]);
+  }, [propToken, propUsername, propRealCollectionValue, loadRealCollectionValue]);
 
   const uniqueReleaseIds = useMemo(() => {
     const seen = new Set<number>();
@@ -153,119 +131,6 @@ export const ValueView: React.FC<ValueViewProps> = ({
     return ids;
   }, [collection]);
 
-  const runLiveScan = useCallback(
-    async (forceRescan = false) => {
-      const activeToken = apiToken.trim();
-      if (!activeToken || scanRunningRef.current) return;
-
-      const currentCache = forceRescan ? {} : loadCachedPrices();
-      if (forceRescan) {
-        setLivePrices({});
-        saveCachedPrices({});
-      }
-
-      const pendingIds = uniqueReleaseIds.filter((rid) => !currentCache[rid]);
-      if (pendingIds.length === 0) {
-        setScanProgress({ done: uniqueReleaseIds.length, total: uniqueReleaseIds.length });
-        return;
-      }
-
-      const controller = new AbortController();
-      scanAbortControllerRef.current = controller;
-      scanRunningRef.current = true;
-      setScanPaused(false);
-      setIsScanning(true);
-
-      const alreadyDone = uniqueReleaseIds.length - pendingIds.length;
-      setScanProgress({ done: alreadyDone, total: uniqueReleaseIds.length });
-
-      let completedCount = alreadyDone;
-
-      for (const rid of pendingIds) {
-        if (controller.signal.aborted) break;
-
-        try {
-          const suggestion = await fetchReleasePriceSuggestions(
-            rid,
-            activeToken,
-            controller.signal
-          );
-          if (controller.signal.aborted) break;
-
-          const entry: PriceSuggestions = suggestion ?? {
-            min: 0,
-            median: 0,
-            max: 0,
-            currency: 'USD',
-            fetchedAt: Date.now(),
-          };
-
-          setLivePrices((prev) => {
-            const next = { ...prev, [rid]: entry };
-            saveCachedPrices(next);
-            return next;
-          });
-        } catch (err: any) {
-          if (controller.signal.aborted) break;
-          if (err?.message?.includes('unauthorized') || err?.message?.includes('Invalid')) {
-            showToast('Discogs API token was rejected. Please verify your token.');
-            break;
-          }
-        }
-
-        completedCount++;
-        if (!controller.signal.aborted) {
-          setScanProgress({ done: completedCount, total: uniqueReleaseIds.length });
-        }
-
-        // Respect Discogs authenticated limit (~60 requests/min), cancelling wait immediately on abort
-        if (!controller.signal.aborted && completedCount < uniqueReleaseIds.length) {
-          await new Promise<void>((resolve) => {
-            const onAbort = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-            const timer = setTimeout(() => {
-              controller.signal.removeEventListener('abort', onAbort);
-              resolve();
-            }, 1050);
-            controller.signal.addEventListener('abort', onAbort, { once: true });
-          });
-        }
-      }
-
-      scanRunningRef.current = false;
-      setIsScanning(false);
-    },
-    [apiToken, uniqueReleaseIds, showToast]
-  );
-
-  // Automatically start background scanning of unscanned releases when a token is connected
-  useEffect(() => {
-    const user =
-      propUsername ||
-      (typeof window !== 'undefined' ? localStorage.getItem('discogs_username') || '' : '');
-
-    if (
-      apiToken &&
-      user &&
-      user !== 'Demo Collector' &&
-      uniqueReleaseIds.length > 0 &&
-      !scanPaused &&
-      !scanRunningRef.current
-    ) {
-      const hasUnscanned = uniqueReleaseIds.some((rid) => !livePricesRef.current[rid]);
-      if (hasUnscanned) {
-        runLiveScan(false);
-      }
-    }
-
-    return () => {
-      scanAbortControllerRef.current?.abort();
-      scanRunningRef.current = false;
-    };
-  }, [apiToken, uniqueReleaseIds, propUsername, scanPaused, runLiveScan]);
-
   const handleSaveToken = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const cleanToken = tokenInput.trim();
@@ -277,25 +142,22 @@ export const ValueView: React.FC<ValueViewProps> = ({
     if (onUpdateToken) onUpdateToken(cleanToken);
 
     setShowTokenModal(false);
-    setScanPaused(false);
-    showToast('✓ Discogs Token connected! Scanning your real marketplace record values...');
+    showToast('✓ Discogs Token connected! Scanning your real marketplace record values in the background...');
 
     const user = propUsername || localStorage.getItem('discogs_username') || '';
-    if (user && user !== 'Demo Collector') {
+    if (user && user !== 'Demo Collector' && propRealCollectionValue === undefined) {
       loadRealCollectionValue(user, cleanToken);
     }
   };
 
   const handleRemoveToken = () => {
     triggerHaptic('light');
-    scanAbortControllerRef.current?.abort();
-    scanRunningRef.current = false;
-    setIsScanning(false);
+    onPauseScan?.();
     setApiToken('');
     setTokenInput('');
     localStorage.removeItem('discogs_token');
     if (onUpdateToken) onUpdateToken('');
-    setRealCollectionValue(null);
+    setLocalRealCollectionValue(null);
     setConfirmRemoveToken(false);
     setShowTokenModal(false);
     showToast('API Token removed.');
@@ -404,10 +266,7 @@ export const ValueView: React.FC<ValueViewProps> = ({
     if (apiToken && user && user !== 'Demo Collector') {
       await loadRealCollectionValue(user, apiToken);
       setIsRefreshing(false);
-      setScanPaused(false);
-      if (!isScanning) {
-        runLiveScan(true);
-      }
+      onStartScan?.(true);
       showToast('✓ Official Discogs portfolio refreshed & rescanning release prices...');
     } else {
       setTimeout(() => {
@@ -435,11 +294,15 @@ export const ValueView: React.FC<ValueViewProps> = ({
     try {
       const suggestions = await fetchReleasePriceSuggestions(releaseId, apiToken);
       if (suggestions) {
-        setLivePrices((prev) => {
-          const next = { ...prev, [releaseId]: suggestions };
-          saveCachedPrices(next);
-          return next;
-        });
+        if (onUpdateLivePrice) {
+          onUpdateLivePrice(releaseId, suggestions);
+        } else {
+          setLocalLivePrices((prev) => {
+            const next = { ...prev, [releaseId]: suggestions };
+            saveCachedLivePrices(next);
+            return next;
+          });
+        }
         showToast(`✓ Updated live Discogs price for "${albumTitle}"!`);
       } else {
         showToast(`No recent marketplace sales or listings found on Discogs for "${albumTitle}".`);
@@ -630,22 +493,20 @@ export const ValueView: React.FC<ValueViewProps> = ({
               <div className="min-w-0">
                 <p className="text-[10px] font-black uppercase tracking-widest text-green-400">
                   {isScanning
-                    ? `Scanning Live Prices (${scanProgress.done}/${scanProgress.total})`
+                    ? `Scanning in Background (${scanProgress.done}/${scanProgress.total})`
                     : 'Live Discogs API Connected'}
                 </p>
                 <p className="text-[11px] text-primary-300 truncate">
-                  {liveCount} of {collection.length} records verified with live Discogs market data
+                  {isScanning
+                    ? `Runs automatically as you browse · ${liveCount} priced`
+                    : `${liveCount} of ${collection.length} records verified with live Discogs market data`}
                 </p>
               </div>
             </div>
             <div className="flex items-center gap-1.5 flex-shrink-0">
               {isScanning ? (
                 <button
-                  onClick={() => {
-                    scanAbortControllerRef.current?.abort();
-                    scanRunningRef.current = false;
-                    setScanPaused(true);
-                  }}
+                  onClick={() => onPauseScan?.()}
                   className="text-[9px] font-black uppercase tracking-widest text-amber-300 bg-amber-950/40 hover:bg-amber-900/50 px-2.5 py-1.5 rounded-lg border border-amber-700/40 flex items-center gap-1"
                 >
                   <Pause className="w-2.5 h-2.5" />
@@ -654,10 +515,7 @@ export const ValueView: React.FC<ValueViewProps> = ({
               ) : (
                 uniqueReleaseIds.some((rid) => !livePrices[rid]) && (
                   <button
-                    onClick={() => {
-                      setScanPaused(false);
-                      runLiveScan(false);
-                    }}
+                    onClick={() => onStartScan?.(false)}
                     className="text-[9px] font-black uppercase tracking-widest text-purple-200 bg-purple-600 hover:bg-purple-500 px-2.5 py-1.5 rounded-lg flex items-center gap-1"
                   >
                     <Play className="w-2.5 h-2.5" />

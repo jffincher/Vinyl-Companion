@@ -1,7 +1,7 @@
 
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { 
@@ -29,7 +29,14 @@ import {
 } from 'lucide-react';
 import { ViewState, RecordItem } from '../types';
 import { MOCK_COLLECTION } from '../constants';
-import { fetchDiscogsCollection } from '../services/discogsService';
+import {
+  fetchDiscogsCollection,
+  fetchCollectionValue,
+  fetchReleasePriceSuggestionsWithMeta,
+  loadCachedLivePrices,
+  saveCachedLivePrices,
+  PriceSuggestions,
+} from '../services/discogsService';
 import { triggerHaptic } from '../services/haptics';
 import { RecordCard } from '../components/RecordCard';
 import { PWAInstallButton, OfflineIndicator } from '../components/PWAInstallPrompt';
@@ -131,6 +138,27 @@ export default function App() {
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [confirmClearToken, setConfirmClearToken] = useState(false);
   const [toast, setToast] = useState<{ message: string; type?: 'success' | 'info' } | null>(null);
+
+  // Persistent background valuation state (keeps scanning across tab changes)
+  const [livePrices, setLivePrices] = useState<Record<number, PriceSuggestions>>(() =>
+    loadCachedLivePrices()
+  );
+  const [realCollectionValue, setRealCollectionValue] = useState<PriceSuggestions | null>(null);
+  const [isLoadingRealValue, setIsLoadingRealValue] = useState(false);
+  const [isScanningValues, setIsScanningValues] = useState(false);
+  const [valueScanPaused, setValueScanPaused] = useState(false);
+  const [valueScanProgress, setValueScanProgress] = useState<{ done: number; total: number }>({
+    done: 0,
+    total: 0,
+  });
+
+  const valueScanAbortRef = useRef<AbortController | null>(null);
+  const valueScanRunningRef = useRef<boolean>(false);
+  const livePricesRef = useRef<Record<number, PriceSuggestions>>(livePrices);
+
+  useEffect(() => {
+    livePricesRef.current = livePrices;
+  }, [livePrices]);
 
   const showToast = (message: string, type: 'success' | 'info' = 'success') => {
     setToast({ message, type });
@@ -247,6 +275,222 @@ export default function App() {
     }
   }, []);
 
+  const uniqueReleaseIds = useMemo(() => {
+    const seen = new Set<number>();
+    const ids: number[] = [];
+    for (const item of collection) {
+      const rid = item.releaseId || item.id;
+      if (rid && !seen.has(rid)) {
+        seen.add(rid);
+        ids.push(rid);
+      }
+    }
+    return ids;
+  }, [collection]);
+
+  const loadRealCollectionValue = useCallback(
+    async (user: string, token: string, signal?: AbortSignal) => {
+      if (!user || !token || user === 'Demo Collector') return;
+      setIsLoadingRealValue(true);
+      try {
+        const val = await fetchCollectionValue(user, token, signal);
+        if (val && !signal?.aborted) {
+          setRealCollectionValue(val);
+        }
+      } catch {
+        // Ignore transient collection value fetch errors
+      } finally {
+        if (!signal?.aborted) {
+          setIsLoadingRealValue(false);
+        }
+      }
+    },
+    []
+  );
+
+  const runBackgroundValueScan = useCallback(
+    async (forceRescan = false, tokenOverride?: string) => {
+      const activeToken = (tokenOverride ?? apiToken).trim();
+      if (!activeToken || uniqueReleaseIds.length === 0) return;
+
+      if (forceRescan && valueScanRunningRef.current) {
+        valueScanAbortRef.current?.abort();
+        valueScanRunningRef.current = false;
+      }
+      if (valueScanRunningRef.current) return;
+
+      const currentCache = forceRescan ? {} : loadCachedLivePrices();
+      if (forceRescan) {
+        livePricesRef.current = {};
+        setLivePrices({});
+        saveCachedLivePrices({});
+      }
+
+      const pendingIds = uniqueReleaseIds.filter((rid) => !currentCache[rid]);
+      if (pendingIds.length === 0) {
+        setValueScanProgress({ done: uniqueReleaseIds.length, total: uniqueReleaseIds.length });
+        return;
+      }
+
+      const controller = new AbortController();
+      valueScanAbortRef.current = controller;
+      valueScanRunningRef.current = true;
+      setValueScanPaused(false);
+      setIsScanningValues(true);
+
+      const alreadyDone = uniqueReleaseIds.length - pendingIds.length;
+      setValueScanProgress({ done: alreadyDone, total: uniqueReleaseIds.length });
+
+      let completedCount = alreadyDone;
+      let cursor = 0;
+      let latestRemaining: number | null = null;
+      let nextSlotAt = 0;
+      let tokenRejected = false;
+      let dirtyCount = 0;
+      const workingCache: Record<number, PriceSuggestions> = { ...currentCache };
+
+      const waitAbortable = (ms: number) =>
+        new Promise<void>((resolve) => {
+          if (ms <= 0 || controller.signal.aborted) {
+            resolve();
+            return;
+          }
+          const onAbort = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(() => {
+            controller.signal.removeEventListener('abort', onAbort);
+            resolve();
+          }, ms);
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+        });
+
+      const reserveThrottleSlot = async () => {
+        // Discogs permits bursts of up to 60 requests; pace only when remaining headroom gets low
+        const intervalMs =
+          latestRemaining === null || latestRemaining > 15
+            ? 0
+            : latestRemaining > 6
+            ? 1050
+            : 2500;
+        if (intervalMs <= 0) return;
+
+        const now = Date.now();
+        const scheduledAt = Math.max(now, nextSlotAt);
+        nextSlotAt = scheduledAt + intervalMs;
+        if (scheduledAt > now) {
+          await waitAbortable(scheduledAt - now);
+        }
+      };
+
+      const CONCURRENCY = 4;
+
+      const worker = async () => {
+        while (!controller.signal.aborted && !tokenRejected && cursor < pendingIds.length) {
+          const rid = pendingIds[cursor++];
+          await reserveThrottleSlot();
+          if (controller.signal.aborted || tokenRejected) break;
+
+          try {
+            const result = await fetchReleasePriceSuggestionsWithMeta(
+              rid,
+              activeToken,
+              controller.signal,
+              true
+            );
+            if (controller.signal.aborted) break;
+
+            if (result.rateRemaining !== null) {
+              latestRemaining = result.rateRemaining;
+            }
+            if (result.retryAfterMs && result.retryAfterMs > 0) {
+              nextSlotAt = Math.max(nextSlotAt, Date.now() + result.retryAfterMs);
+              await waitAbortable(result.retryAfterMs);
+            }
+
+            const entry: PriceSuggestions = result.data ?? {
+              min: 0,
+              median: 0,
+              max: 0,
+              currency: 'USD',
+              fetchedAt: Date.now(),
+            };
+
+            workingCache[rid] = entry;
+            dirtyCount += 1;
+
+            setLivePrices((prev) => {
+              const next = { ...prev, [rid]: entry };
+              livePricesRef.current = next;
+              return next;
+            });
+
+            if (dirtyCount >= 4) {
+              dirtyCount = 0;
+              saveCachedLivePrices(workingCache);
+            }
+          } catch (err: unknown) {
+            if (controller.signal.aborted) break;
+            const msg = err instanceof Error ? err.message : '';
+            if (msg.includes('unauthorized') || msg.includes('Invalid')) {
+              tokenRejected = true;
+              showToast('Discogs API token was rejected. Please verify your token.', 'info');
+              break;
+            }
+          }
+
+          completedCount += 1;
+          if (!controller.signal.aborted) {
+            setValueScanProgress({ done: completedCount, total: uniqueReleaseIds.length });
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pendingIds.length) }, worker));
+
+      saveCachedLivePrices(workingCache);
+      if (valueScanAbortRef.current === controller) {
+        valueScanRunningRef.current = false;
+        setIsScanningValues(false);
+      }
+    },
+    [apiToken, uniqueReleaseIds]
+  );
+
+  // Automatically fetch portfolio value and start background price scanning whenever token + collection exist
+  useEffect(() => {
+    const controller = new AbortController();
+    if (isMounted && apiToken && username && username !== 'Demo Collector') {
+      loadRealCollectionValue(username, apiToken, controller.signal);
+    }
+    return () => controller.abort();
+  }, [isMounted, apiToken, username, loadRealCollectionValue]);
+
+  useEffect(() => {
+    if (
+      isMounted &&
+      apiToken &&
+      username &&
+      username !== 'Demo Collector' &&
+      uniqueReleaseIds.length > 0 &&
+      !valueScanPaused &&
+      !valueScanRunningRef.current
+    ) {
+      const hasUnscanned = uniqueReleaseIds.some((rid) => !livePricesRef.current[rid]);
+      if (hasUnscanned) {
+        runBackgroundValueScan(false);
+      }
+    }
+  }, [isMounted, apiToken, username, uniqueReleaseIds, valueScanPaused, runBackgroundValueScan]);
+
+  useEffect(() => {
+    return () => {
+      valueScanAbortRef.current?.abort();
+      valueScanRunningRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     setCurrentPage(1);
   }, [searchTerm, selectedFormat, sortKey, sortOrder, collection.length]);
@@ -275,6 +519,10 @@ export default function App() {
 
   const handleLogout = () => {
     triggerHaptic('medium');
+    valueScanAbortRef.current?.abort();
+    valueScanRunningRef.current = false;
+    setIsScanningValues(false);
+    setRealCollectionValue(null);
     localStorage.removeItem('discogs_username');
     localStorage.removeItem('discogs_token');
     localStorage.removeItem('vinyl_collection_cache');
@@ -886,7 +1134,15 @@ export default function App() {
              )}
           </div>
         )}
-        {view === ViewState.STATS && <StatsView collection={collection} token={apiToken} username={username} />}
+        {view === ViewState.STATS && (
+          <StatsView
+            collection={collection}
+            token={apiToken}
+            username={username}
+            onSelectRecord={setSelectedRecord}
+            sharedRealValue={realCollectionValue}
+          />
+        )}
         {view === ViewState.PLAYLISTS && <PlaylistView collection={collection} updateCollection={setCollection} apiToken={apiToken} onSelectRecord={setSelectedRecord} />}
         {view === ViewState.COLLAGE && <CollageView collection={collection} />}
         {view === ViewState.VALUE && (
@@ -896,8 +1152,42 @@ export default function App() {
                 username={username} 
                 onUpdateToken={(newToken) => {
                     setApiToken(newToken);
-                    localStorage.setItem('discogs_token', newToken);
+                    if (newToken) {
+                      localStorage.setItem('discogs_token', newToken);
+                      setValueScanPaused(false);
+                    } else {
+                      valueScanAbortRef.current?.abort();
+                      valueScanRunningRef.current = false;
+                      setIsScanningValues(false);
+                      setRealCollectionValue(null);
+                      localStorage.removeItem('discogs_token');
+                    }
                 }}
+                livePrices={livePrices}
+                onUpdateLivePrice={(releaseId, entry) => {
+                  setLivePrices((prev) => {
+                    const next = { ...prev, [releaseId]: entry };
+                    livePricesRef.current = next;
+                    saveCachedLivePrices(next);
+                    return next;
+                  });
+                }}
+                realCollectionValue={realCollectionValue}
+                isLoadingRealValue={isLoadingRealValue}
+                isScanning={isScanningValues}
+                scanPaused={valueScanPaused}
+                scanProgress={valueScanProgress}
+                onStartScan={(force = false) => {
+                  setValueScanPaused(false);
+                  runBackgroundValueScan(force);
+                }}
+                onPauseScan={() => {
+                  valueScanAbortRef.current?.abort();
+                  valueScanRunningRef.current = false;
+                  setIsScanningValues(false);
+                  setValueScanPaused(true);
+                }}
+                onRefreshRealValue={() => loadRealCollectionValue(username, apiToken)}
             />
         )}
         {view === ViewState.REPORTS && (

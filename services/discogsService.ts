@@ -249,16 +249,63 @@ function parseDiscogsCurrencyValue(val: unknown): number {
   return parseFloat(cleaned) || 0;
 }
 
-export const fetchReleasePriceSuggestions = async (
+export const LIVE_PRICES_STORAGE_KEY = 'vinyllens_live_prices_v1';
+export const LIVE_PRICES_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function loadCachedLivePrices(): Record<number, PriceSuggestions> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(LIVE_PRICES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, PriceSuggestions>;
+    const now = Date.now();
+    const valid: Record<number, PriceSuggestions> = {};
+    for (const [idStr, val] of Object.entries(parsed || {})) {
+      const id = Number(idStr);
+      if (
+        Number.isFinite(id) &&
+        val &&
+        typeof val.median === 'number' &&
+        (!val.fetchedAt || now - val.fetchedAt < LIVE_PRICES_CACHE_TTL_MS)
+      ) {
+        valid[id] = val;
+      }
+    }
+    return valid;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCachedLivePrices(prices: Record<number, PriceSuggestions>) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(LIVE_PRICES_STORAGE_KEY, JSON.stringify(prices));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function parseRateRemaining(response: Response): number | null {
+  const raw = response.headers.get('X-Discogs-Ratelimit-Remaining');
+  if (raw === null) return null;
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) ? n : null;
+}
+
+export const fetchReleasePriceSuggestionsWithMeta = async (
   releaseId: number,
   token: string,
-  signal?: AbortSignal
-): Promise<PriceSuggestions | null> => {
+  signal?: AbortSignal,
+  allowListingFallback = true
+): Promise<{ data: PriceSuggestions | null; rateRemaining: number | null; retryAfterMs?: number }> => {
   const cleanToken = token?.trim().replace(/[^\x21-\x7E]/g, '');
-  if (!cleanToken || !releaseId) return null;
+  if (!cleanToken || !releaseId) return { data: null, rateRemaining: null };
+
+  let lastRemaining: number | null = null;
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (signal?.aborted) return null;
+    if (signal?.aborted) return { data: null, rateRemaining: lastRemaining };
     try {
       const response = await callDiscogsProxy(
         {
@@ -271,19 +318,25 @@ export const fetchReleasePriceSuggestions = async (
 
       if (!response) {
         if (signal?.aborted || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-          return null;
+          return { data: null, rateRemaining: lastRemaining };
         }
         if (attempt === 0) {
-          await delay(800);
+          await delay(500);
           continue;
         }
-        return null;
+        return { data: null, rateRemaining: lastRemaining };
       }
 
+      const rem = parseRateRemaining(response);
+      if (rem !== null) lastRemaining = rem;
+
       if (response.status === 429) {
-        const retryAfter = Math.min(15, parseInt(response.headers.get('Retry-After') || '5', 10) || 5);
-        await delay(retryAfter * 1000 + 300);
-        continue;
+        const retryAfterSec = Math.min(20, parseInt(response.headers.get('Retry-After') || '4', 10) || 4);
+        if (attempt === 0) {
+          await delay(retryAfterSec * 1000 + 250);
+          continue;
+        }
+        return { data: null, rateRemaining: 0, retryAfterMs: retryAfterSec * 1000 + 250 };
       }
 
       if (response.status === 401 || response.status === 403) {
@@ -305,52 +358,75 @@ export const fetchReleasePriceSuggestions = async (
           const currency = entries[0]?.[1]?.currency || 'USD';
 
           return {
-            min: Math.round(values[0] * 100) / 100,
-            median: Math.round(medianVal * 100) / 100,
-            max: Math.round(values[values.length - 1] * 100) / 100,
-            currency,
-            source: 'price_guide',
-            fetchedAt: Date.now(),
+            data: {
+              min: Math.round(values[0] * 100) / 100,
+              median: Math.round(medianVal * 100) / 100,
+              max: Math.round(values[values.length - 1] * 100) / 100,
+              currency,
+              source: 'price_guide',
+              fetchedAt: Date.now(),
+            },
+            rateRemaining: lastRemaining,
           };
         }
       }
 
-      // Fallback: check active marketplace stats (lowest listing price) if price suggestions are empty
-      const statsRes = await callDiscogsProxy(
-        {
-          action: 'marketplace_stats',
-          releaseId,
-          token: cleanToken,
-        },
-        signal
-      );
+      // Only check marketplace stats when headroom permits or specifically requested
+      if (allowListingFallback && (lastRemaining === null || lastRemaining > 8)) {
+        const statsRes = await callDiscogsProxy(
+          {
+            action: 'marketplace_stats',
+            releaseId,
+            token: cleanToken,
+          },
+          signal
+        );
 
-      if (statsRes?.ok) {
-        const statsData = await statsRes.json();
-        const lowest = statsData?.lowest_price?.value;
-        if (typeof lowest === 'number' && lowest > 0) {
-          return {
-            min: Math.round(lowest * 0.85 * 100) / 100,
-            median: Math.round(lowest * 100) / 100,
-            max: Math.round(lowest * 1.45 * 100) / 100,
-            currency: statsData?.lowest_price?.currency || 'USD',
-            source: 'listing',
-            fetchedAt: Date.now(),
-          };
+        if (statsRes) {
+          const statsRem = parseRateRemaining(statsRes);
+          if (statsRem !== null) lastRemaining = statsRem;
+          if (statsRes.ok) {
+            const statsData = await statsRes.json();
+            const lowest = statsData?.lowest_price?.value;
+            if (typeof lowest === 'number' && lowest > 0) {
+              return {
+                data: {
+                  min: Math.round(lowest * 0.85 * 100) / 100,
+                  median: Math.round(lowest * 100) / 100,
+                  max: Math.round(lowest * 1.45 * 100) / 100,
+                  currency: statsData?.lowest_price?.currency || 'USD',
+                  source: 'listing',
+                  fetchedAt: Date.now(),
+                },
+                rateRemaining: lastRemaining,
+              };
+            }
+          }
         }
       }
 
-      return null;
+      return { data: null, rateRemaining: lastRemaining };
     } catch (err: any) {
-      if (signal?.aborted || err?.name === 'AbortError') return null;
+      if (signal?.aborted || err?.name === 'AbortError') {
+        return { data: null, rateRemaining: lastRemaining };
+      }
       if (err?.message?.includes('unauthorized') || err?.message?.includes('Invalid')) {
         throw err;
       }
-      if (attempt === 0) await delay(800);
+      if (attempt === 0) await delay(500);
     }
   }
 
-  return null;
+  return { data: null, rateRemaining: lastRemaining };
+};
+
+export const fetchReleasePriceSuggestions = async (
+  releaseId: number,
+  token: string,
+  signal?: AbortSignal
+): Promise<PriceSuggestions | null> => {
+  const result = await fetchReleasePriceSuggestionsWithMeta(releaseId, token, signal, true);
+  return result.data;
 };
 
 export const fetchCollectionValue = async (

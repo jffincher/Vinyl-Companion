@@ -46,7 +46,7 @@ function parsePositiveInt(value: unknown, max = 1_000_000_000): number | null {
 }
 
 export async function POST(request: NextRequest) {
-  const rate = checkRateLimit(request, "discogs", 90, 60_000);
+  const rate = checkRateLimit(request, "discogs", 240, 60_000);
   if (!rate.allowed) {
     return NextResponse.json(
       { error: "Too many Discogs requests. Please wait a moment." },
@@ -144,6 +144,8 @@ export async function POST(request: NextRequest) {
     });
 
     const retryAfter = upstream.headers.get("Retry-After");
+    const rateRemaining = upstream.headers.get("X-Discogs-Ratelimit-Remaining");
+    const rateUsed = upstream.headers.get("X-Discogs-Ratelimit-Used");
     const text = await upstream.text();
 
     let payload: unknown;
@@ -158,6 +160,12 @@ export async function POST(request: NextRequest) {
     };
     if (retryAfter) {
       resHeaders["Retry-After"] = retryAfter;
+    }
+    if (rateRemaining !== null) {
+      resHeaders["X-Discogs-Ratelimit-Remaining"] = rateRemaining;
+    }
+    if (rateUsed !== null) {
+      resHeaders["X-Discogs-Ratelimit-Used"] = rateUsed;
     }
 
     return NextResponse.json(payload, {
