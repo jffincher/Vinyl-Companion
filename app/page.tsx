@@ -25,7 +25,8 @@ import {
   Key,
   ExternalLink,
   LayoutGrid,
-  ShieldCheck
+  ShieldCheck,
+  ScanBarcode
 } from 'lucide-react';
 import { ViewState, RecordItem } from '../types';
 import { MOCK_COLLECTION } from '../constants';
@@ -48,6 +49,7 @@ const CollageView = dynamic(() => import('../components/CollageView').then(mod =
 const ValueView = dynamic(() => import('../components/ValueView').then(mod => mod.ValueView), { ssr: false });
 const ReportsView = dynamic(() => import('../components/ReportsView').then(mod => mod.ReportsView), { ssr: false });
 const RecordDetailModal = dynamic(() => import('../components/RecordDetailModal').then(mod => mod.RecordDetailModal), { ssr: false });
+const BarcodeScannerModal = dynamic(() => import('../components/BarcodeScannerModal').then(mod => mod.BarcodeScannerModal), { ssr: false });
 
 // Icons
 const VinylRecordIcon = ({ className }: { className?: string }) => (
@@ -134,6 +136,7 @@ export default function App() {
   const [inputToken, setInputToken] = useState('');
   const [showStartToken, setShowStartToken] = useState(false);
   const [showConnectModal, setShowConnectModal] = useState(false);
+  const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
   const [settingsFeedback, setSettingsFeedback] = useState('');
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [confirmClearToken, setConfirmClearToken] = useState(false);
@@ -850,28 +853,44 @@ export default function App() {
         </div>
         {view === ViewState.COLLECTION && (
             <div className="space-y-2.5">
-                {/* Search Bar with Clear Button */}
-                <div className="relative">
-                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-primary-500" />
-                    <input 
-                        type="text" 
-                        placeholder="Search collection, artist, or format (e.g. Picture Disc)..." 
-                        value={searchTerm} 
-                        onChange={(e) => setSearchTerm(e.target.value)} 
-                        className="w-full bg-primary-900 border border-primary-800 text-white text-xs sm:text-sm rounded-xl pl-10 pr-9 py-2.5 focus:outline-none focus:border-primary-500 transition-colors placeholder-primary-600" 
-                    />
-                    {searchTerm && (
-                        <button
-                            onClick={() => {
-                                triggerHaptic('light');
-                                setSearchTerm('');
-                            }}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-primary-500 hover:text-white p-1 rounded-lg transition-colors"
-                            aria-label="Clear search"
-                        >
-                            <X className="h-4 w-4" />
-                        </button>
-                    )}
+                {/* Search Bar + Contrasting Barcode Scan Button */}
+                <div className="flex items-center gap-2">
+                    <div className="relative flex-1 min-w-0">
+                        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-primary-500" />
+                        <input 
+                            type="text" 
+                            placeholder="Search collection, artist, or format..." 
+                            value={searchTerm} 
+                            onChange={(e) => setSearchTerm(e.target.value)} 
+                            className="w-full bg-primary-900 border border-primary-800 text-white text-xs sm:text-sm rounded-xl pl-10 pr-9 py-2.5 focus:outline-none focus:border-primary-500 transition-colors placeholder-primary-600" 
+                        />
+                        {searchTerm && (
+                            <button
+                                onClick={() => {
+                                    triggerHaptic('light');
+                                    setSearchTerm('');
+                                }}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-primary-500 hover:text-white p-1 rounded-lg transition-colors"
+                                aria-label="Clear search"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        )}
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            triggerHaptic('medium');
+                            setShowBarcodeScanner(true);
+                        }}
+                        className="flex-shrink-0 inline-flex items-center justify-center gap-1.5 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-black text-xs uppercase tracking-wider px-3.5 py-2.5 rounded-xl shadow-lg shadow-amber-950/40 ring-1 ring-amber-300/60 transition-all active:scale-95 min-h-[42px]"
+                        title="Scan vinyl barcode to check Discogs & your collection"
+                        aria-label="Scan barcode"
+                    >
+                        <ScanBarcode className="h-4 w-4 stroke-[2.5]" />
+                        <span>Scan</span>
+                    </button>
                 </div>
 
                 {/* Quick Format Filter Pills */}
@@ -1585,6 +1604,32 @@ export default function App() {
             </form>
           </div>
         </div>
+      )}
+
+      {showBarcodeScanner && (
+        <BarcodeScannerModal
+          collection={collection}
+          apiToken={apiToken}
+          onUpdateToken={(newToken) => {
+            const clean = newToken.trim();
+            setApiToken(clean);
+            if (clean) {
+              localStorage.setItem('discogs_token', clean);
+            } else {
+              localStorage.removeItem('discogs_token');
+            }
+            setValueScanPaused(false);
+          }}
+          onSelectCollectionRecord={(record) => {
+            triggerHaptic('selection');
+            setShowBarcodeScanner(false);
+            setSelectedRecord(record);
+          }}
+          onClose={() => {
+            triggerHaptic('light');
+            setShowBarcodeScanner(false);
+          }}
+        />
       )}
 
       {selectedRecord && (

@@ -10,7 +10,8 @@ type DiscogsAction =
   | "collection_value"
   | "price_suggestions"
   | "marketplace_stats"
-  | "release_details";
+  | "release_details"
+  | "barcode_search";
 
 function hasControlChars(str: string): boolean {
   for (let i = 0; i < str.length; i += 1) {
@@ -43,6 +44,15 @@ function parsePositiveInt(value: unknown, max = 1_000_000_000): number | null {
     return Number.isInteger(value) && value > 0 && value <= max ? value : null;
   }
   return null;
+}
+
+function parseCleanBarcode(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length < 4 || trimmed.length > 32) return null;
+  if (hasControlChars(trimmed) || trimmed.includes("..")) return null;
+  if (!/^[0-9A-Za-z\- ]+$/.test(trimmed)) return null;
+  return trimmed;
 }
 
 export async function POST(request: NextRequest) {
@@ -120,6 +130,24 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Valid releaseId is required." }, { status: 400 });
       }
       targetUrl = `${DISCOGS_API_BASE}/releases/${releaseId}`;
+      break;
+    }
+
+    case "barcode_search": {
+      const cleanBarcode = parseCleanBarcode(body?.barcode);
+      if (!cleanBarcode) {
+        return NextResponse.json(
+          { error: "Please enter or scan a valid vinyl barcode (4–32 characters)." },
+          { status: 400 }
+        );
+      }
+      if (!token) {
+        return NextResponse.json(
+          { error: "A Discogs Personal Access Token is required to search barcodes on Discogs." },
+          { status: 401 }
+        );
+      }
+      targetUrl = `${DISCOGS_API_BASE}/database/search?barcode=${encodeURIComponent(cleanBarcode)}&type=release&per_page=15`;
       break;
     }
 

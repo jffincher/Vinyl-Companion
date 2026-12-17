@@ -534,3 +534,130 @@ export const fetchReleaseDetails = async (releaseId: number, token?: string): Pr
   }
   return null;
 };
+
+export interface DiscogsBarcodeResult {
+  id: number;
+  rawTitle: string;
+  artist: string;
+  albumTitle: string;
+  year: string;
+  country: string;
+  formats: string[];
+  labels: string[];
+  catno: string;
+  coverImage: string;
+  discogsUrl: string;
+  isVinyl: boolean;
+  communityHave?: number;
+  communityWant?: number;
+}
+
+function splitDiscogsSearchTitle(raw: string): { artist: string; albumTitle: string } {
+  const sepIndex = raw.indexOf(' - ');
+  if (sepIndex > 0) {
+    return {
+      artist: raw.slice(0, sepIndex).trim(),
+      albumTitle: raw.slice(sepIndex + 3).trim(),
+    };
+  }
+  return { artist: 'Unknown Artist', albumTitle: raw.trim() || 'Untitled Release' };
+}
+
+export const searchDiscogsByBarcode = async (
+  barcode: string,
+  token: string,
+  signal?: AbortSignal
+): Promise<DiscogsBarcodeResult[]> => {
+  const cleanToken = token?.trim().replace(/[^\x21-\x7E]/g, '');
+  const compactBarcode = barcode.replace(/\s+/g, '').trim();
+  if (!compactBarcode) {
+    throw new Error('Please scan or enter a barcode.');
+  }
+  if (!cleanToken) {
+    throw new Error('Add your Discogs API Token to search barcodes on Discogs.');
+  }
+
+  const response = await callDiscogsProxy(
+    {
+      action: 'barcode_search',
+      barcode: compactBarcode,
+      token: cleanToken,
+    },
+    signal
+  );
+
+  if (!response) {
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    throw new Error(
+      offline
+        ? 'You appear to be offline. Could not connect to Discogs.'
+        : 'Could not reach Discogs right now.'
+    );
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    throw new Error('Your Discogs API token is missing or invalid.');
+  }
+
+  if (response.status === 429) {
+    throw new Error('Discogs rate limit reached. Please wait a few seconds and try again.');
+  }
+
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => ({}));
+    throw new Error(errBody?.error || `Discogs search failed (${response.status}).`);
+  }
+
+  const data = await response.json();
+  const rawResults = Array.isArray(data?.results) ? data.results : [];
+
+  const mapped: DiscogsBarcodeResult[] = rawResults
+    .filter((r: any) => typeof r?.id === 'number' && r.id > 0)
+    .map((r: any) => {
+      const rawTitle = typeof r.title === 'string' ? r.title : 'Untitled Release';
+      const { artist, albumTitle } = splitDiscogsSearchTitle(rawTitle);
+      const formats: string[] = Array.isArray(r.format)
+        ? r.format.filter((f: unknown): f is string => typeof f === 'string')
+        : [];
+      const labels: string[] = Array.isArray(r.label)
+        ? r.label.filter((l: unknown): l is string => typeof l === 'string')
+        : [];
+
+      const rawCover =
+        (typeof r.cover_image === 'string' && r.cover_image) ||
+        (typeof r.thumb === 'string' && r.thumb) ||
+        '';
+      const normalizedCover = rawCover.startsWith('http://')
+        ? rawCover.replace(/^http:\/\//i, 'https://')
+        : rawCover;
+
+      const formatJoined = formats.join(' ').toLowerCase();
+      const isVinyl =
+        formatJoined.includes('vinyl') ||
+        formatJoined.includes('lp') ||
+        formatJoined.includes('7"') ||
+        formatJoined.includes('10"') ||
+        formatJoined.includes('12"') ||
+        formatJoined.includes('picture disc');
+
+      return {
+        id: r.id,
+        rawTitle,
+        artist,
+        albumTitle,
+        year: r.year ? String(r.year) : '',
+        country: typeof r.country === 'string' ? r.country : '',
+        formats,
+        labels: Array.from(new Set(labels)).slice(0, 3),
+        catno: typeof r.catno === 'string' ? r.catno : '',
+        coverImage: normalizedCover,
+        discogsUrl: `https://www.discogs.com/release/${r.id}`,
+        isVinyl,
+        communityHave: typeof r.community?.have === 'number' ? r.community.have : undefined,
+        communityWant: typeof r.community?.want === 'number' ? r.community.want : undefined,
+      };
+    });
+
+  // Prioritize Vinyl pressings at the top
+  return mapped.sort((a, b) => Number(b.isVinyl) - Number(a.isVinyl));
+};
