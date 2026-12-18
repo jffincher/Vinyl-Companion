@@ -45,6 +45,7 @@ import {
   safeRemoveStorageItem,
 } from '../lib/safeStorage';
 import { RecordCard } from '../components/RecordCard';
+import { TokenInput } from '../components/TokenInput';
 import { PWAInstallButton, OfflineIndicator } from '../components/PWAInstallPrompt';
 
 // Dynamically import client-only components to avoid SSR/prerender issues
@@ -139,7 +140,6 @@ export default function App() {
   const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
   const [inputUsername, setInputUsername] = useState('');
   const [inputToken, setInputToken] = useState('');
-  const [showStartToken, setShowStartToken] = useState(false);
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
   const [settingsFeedback, setSettingsFeedback] = useState('');
@@ -792,23 +792,12 @@ export default function App() {
                             <ExternalLink className="w-2.5 h-2.5" />
                         </a>
                     </div>
-                    <div className="relative">
-                        <input 
-                            id="start-discogs-token"
-                            type={showStartToken ? "text" : "password"}
-                            value={inputToken}
-                            onChange={(e) => setInputToken(e.target.value)}
-                            placeholder="Paste Discogs User Token (optional)..."
-                            className="w-full bg-primary-950 border border-primary-800 focus:border-purple-400 rounded-xl px-4 py-3.5 pr-16 text-primary-100 placeholder-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-500/30 transition-all font-mono text-xs"
-                        />
-                        <button
-                            type="button"
-                            onClick={() => setShowStartToken(!showStartToken)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-black uppercase tracking-wider text-primary-400 hover:text-primary-200"
-                        >
-                            {showStartToken ? "Hide" : "Show"}
-                        </button>
-                    </div>
+                    <TokenInput
+                        id="start-discogs-token"
+                        value={inputToken}
+                        onChange={setInputToken}
+                        placeholder="Paste Discogs User Token (optional)..."
+                    />
                 </div>
                 <button type="submit" className="w-full bg-primary-600 hover:bg-primary-500 text-white font-black py-4 rounded-xl transition-all shadow-xl shadow-primary-900/30 mt-2 active:scale-95 uppercase tracking-widest text-xs">
                     Connect Discogs &amp; Start
@@ -1325,71 +1314,74 @@ export default function App() {
                                 Get Token ↗
                             </a>
                         </div>
-                        <div className="flex gap-2">
-                            <input 
-                                type="password"
-                                value={inputToken}
-                                onChange={(e) => setInputToken(e.target.value)}
-                                placeholder={apiToken ? "•••••••••••••••• (configured)" : "Paste Discogs user token"}
-                                className="flex-1 bg-primary-900 border border-primary-800 rounded-xl px-3 py-2 text-xs text-white placeholder-primary-600 focus:outline-none focus:border-purple-400 font-mono"
-                            />
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    const clean = inputToken.trim();
-                                    if (clean) {
-                                        triggerHaptic('medium');
-                                        setApiToken(clean);
-                                        safeSetStorageItem('discogs_token', clean);
-                                        setInputToken('');
-                                        setSettingsFeedback('✓ Token saved and active for live valuations!');
-                                        setTimeout(() => setSettingsFeedback(''), 4000);
-                                    }
-                                }}
-                                disabled={!inputToken.trim()}
-                                className="bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white text-xs font-black uppercase tracking-widest px-3 py-2 rounded-xl transition-all shadow-md active:scale-95"
-                            >
-                                Save
-                            </button>
-                            {apiToken && (
-                                confirmClearToken ? (
-                                    <div className="flex items-center gap-1">
+                        <div className="flex flex-col sm:flex-row gap-2 sm:items-start">
+                            <div className="flex-1 min-w-0">
+                                <TokenInput
+                                    value={inputToken}
+                                    onChange={setInputToken}
+                                    size="sm"
+                                    placeholder={apiToken ? "•••••••••••••••• (configured)" : "Paste Discogs user token"}
+                                />
+                            </div>
+                            <div className="flex items-center gap-2 flex-shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const clean = inputToken.trim();
+                                        if (clean) {
+                                            triggerHaptic('medium');
+                                            setApiToken(clean);
+                                            safeSetStorageItem('discogs_token', clean);
+                                            setInputToken('');
+                                            setSettingsFeedback('✓ Token saved and active for live valuations!');
+                                            setTimeout(() => setSettingsFeedback(''), 4000);
+                                        }
+                                    }}
+                                    disabled={!inputToken.trim()}
+                                    className="flex-1 sm:flex-initial min-h-[42px] bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white text-xs font-black uppercase tracking-widest px-4 py-2 rounded-xl transition-all shadow-md active:scale-95"
+                                >
+                                    Save
+                                </button>
+                                {apiToken && (
+                                    confirmClearToken ? (
+                                        <div className="flex items-center gap-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    triggerHaptic('light');
+                                                    setApiToken('');
+                                                    setInputToken('');
+                                                    safeRemoveStorageItem('discogs_token');
+                                                    setConfirmClearToken(false);
+                                                    setSettingsFeedback('Token removed.');
+                                                    setTimeout(() => setSettingsFeedback(''), 3000);
+                                                }}
+                                                className="min-h-[42px] bg-red-600 hover:bg-red-500 text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
+                                            >
+                                                Confirm
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setConfirmClearToken(false)}
+                                                className="min-h-[42px] bg-primary-900 text-primary-300 border border-primary-700 text-xs font-bold px-3 py-2 rounded-xl transition-colors"
+                                            >
+                                                Cancel
+                                            </button>
+                                        </div>
+                                    ) : (
                                         <button
                                             type="button"
                                             onClick={() => {
                                                 triggerHaptic('light');
-                                                setApiToken('');
-                                                setInputToken('');
-                                                safeRemoveStorageItem('discogs_token');
-                                                setConfirmClearToken(false);
-                                                setSettingsFeedback('Token removed.');
-                                                setTimeout(() => setSettingsFeedback(''), 3000);
+                                                setConfirmClearToken(true);
                                             }}
-                                            className="bg-red-600 hover:bg-red-500 text-white text-xs font-bold px-2.5 py-2 rounded-xl transition-colors"
+                                            className="min-h-[42px] bg-primary-950 hover:bg-red-950/40 text-red-400 border border-red-900/40 text-xs font-bold px-3 py-2 rounded-xl transition-colors"
                                         >
-                                            Confirm
+                                            Clear
                                         </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setConfirmClearToken(false)}
-                                            className="bg-primary-900 text-primary-300 border border-primary-700 text-xs font-bold px-2.5 py-2 rounded-xl transition-colors"
-                                        >
-                                            Cancel
-                                        </button>
-                                    </div>
-                                ) : (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            triggerHaptic('light');
-                                            setConfirmClearToken(true);
-                                        }}
-                                        className="bg-primary-950 hover:bg-red-950/40 text-red-400 border border-red-900/40 text-xs font-bold px-3 py-2 rounded-xl transition-colors"
-                                    >
-                                        Clear
-                                    </button>
-                                )
-                            )}
+                                    )
+                                )}
+                            </div>
                         </div>
                         {settingsFeedback ? (
                             <p className="text-[10px] text-green-400 font-bold animate-fade-in">{settingsFeedback}</p>
@@ -1620,22 +1612,11 @@ export default function App() {
                     <ExternalLink className="w-2.5 h-2.5" />
                   </a>
                 </div>
-                <div className="relative">
-                  <input
-                    type={showStartToken ? "text" : "password"}
-                    value={inputToken}
-                    onChange={(e) => setInputToken(e.target.value)}
-                    placeholder="Optional for private shelves & live prices"
-                    className="w-full bg-primary-950 border border-primary-700 rounded-xl px-3.5 py-3 text-xs text-white placeholder-primary-600 focus:outline-none focus:border-purple-400 font-mono pr-16"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowStartToken(!showStartToken)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-black uppercase tracking-wider text-primary-400 hover:text-primary-200"
-                  >
-                    {showStartToken ? "Hide" : "Show"}
-                  </button>
-                </div>
+                <TokenInput
+                  value={inputToken}
+                  onChange={setInputToken}
+                  placeholder="Optional for private shelves & live prices"
+                />
               </div>
 
               <button

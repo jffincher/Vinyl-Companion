@@ -17,6 +17,7 @@ import {
   safeRemoveStorageItem,
 } from '../lib/safeStorage';
 import { Key, X, ExternalLink, Check, RefreshCw, Disc3, Search, Play, Pause } from 'lucide-react';
+import { TokenInput } from './TokenInput';
 
 interface ValueViewProps {
   collection: RecordItem[];
@@ -56,7 +57,6 @@ export const ValueView: React.FC<ValueViewProps> = ({
   const [apiToken, setApiToken] = useState<string>(propToken || '');
   const [tokenInput, setTokenInput] = useState<string>('');
   const [showTokenModal, setShowTokenModal] = useState<boolean>(false);
-  const [showPassword, setShowPassword] = useState<boolean>(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
@@ -464,27 +464,19 @@ export const ValueView: React.FC<ValueViewProps> = ({
             Without a token, Discogs blocks live marketplace prices so records below only show placeholder estimates. Paste your free Discogs User Token to scan and rank your actual rare &amp; high-value records:
           </p>
 
-          <form onSubmit={handleSaveToken} className="flex gap-2">
-            <div className="relative flex-1">
-              <input
-                type={showPassword ? 'text' : 'password'}
+          <form onSubmit={handleSaveToken} className="flex flex-col sm:flex-row gap-2 sm:items-start">
+            <div className="flex-1 min-w-0">
+              <TokenInput
                 value={tokenInput}
-                onChange={(e) => setTokenInput(e.target.value)}
+                onChange={setTokenInput}
+                size="sm"
                 placeholder="Paste Discogs Personal Access Token here..."
-                className="w-full bg-primary-950 border border-primary-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-primary-600 focus:outline-none focus:border-purple-400 font-mono pr-16"
               />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[9px] font-black uppercase tracking-wider text-primary-400 hover:text-primary-200"
-              >
-                {showPassword ? 'Hide' : 'Show'}
-              </button>
             </div>
             <button
               type="submit"
               disabled={!tokenInput.trim()}
-              className="bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white font-black text-xs uppercase tracking-widest px-4 py-2.5 rounded-xl transition-all shadow-md active:scale-95 flex-shrink-0"
+              className="bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white font-black text-xs uppercase tracking-widest px-4 min-h-[42px] py-2.5 rounded-xl transition-all shadow-md active:scale-95 flex-shrink-0"
             >
               Connect
             </button>
@@ -853,23 +845,12 @@ export const ValueView: React.FC<ValueViewProps> = ({
                 <label className="text-[10px] font-black uppercase tracking-widest text-primary-400 ml-1">
                   Discogs Personal Access Token
                 </label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={tokenInput}
-                    onChange={(e) => setTokenInput(e.target.value)}
-                    placeholder="Paste Discogs user token here"
-                    className="w-full bg-primary-950 border border-primary-700 rounded-xl px-3.5 py-3 text-xs text-white placeholder-primary-600 focus:outline-none focus:border-purple-400 font-mono pr-20"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-black uppercase tracking-wider text-primary-400 hover:text-primary-200"
-                  >
-                    {showPassword ? 'Hide' : 'Show'}
-                  </button>
-                </div>
+                <TokenInput
+                  value={tokenInput}
+                  onChange={setTokenInput}
+                  placeholder="Paste Discogs user token here"
+                  autoFocus
+                />
               </div>
 
               <div className="flex items-center justify-between text-[11px] pt-1">

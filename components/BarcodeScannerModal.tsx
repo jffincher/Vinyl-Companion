@@ -24,6 +24,7 @@ import {
 } from '../services/discogsService';
 import { triggerHaptic } from '../services/haptics';
 import { RecordCard } from './RecordCard';
+import { TokenInput } from './TokenInput';
 
 interface BarcodeScannerModalProps {
   collection: RecordItem[];
@@ -474,18 +475,20 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
               <p className="text-xs text-primary-300 leading-relaxed">
                 Discogs requires a free Personal Access Token to look up barcodes on discogs.com. Paste yours once to enable scanning:
               </p>
-              <form onSubmit={handleTokenSubmit} className="flex gap-2">
-                <input
-                  type="password"
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="Paste Discogs Personal Access Token..."
-                  className="flex-1 min-h-[42px] bg-primary-950 border border-primary-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-primary-600 focus:outline-none font-mono"
-                />
+              <form onSubmit={handleTokenSubmit} className="flex flex-col sm:flex-row gap-2 sm:items-start">
+                <div className="flex-1 min-w-0">
+                  <TokenInput
+                    value={tokenInput}
+                    onChange={setTokenInput}
+                    variant="amber"
+                    size="sm"
+                    placeholder="Paste Discogs Personal Access Token..."
+                  />
+                </div>
                 <button
                   type="submit"
                   disabled={!tokenInput.trim()}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-zinc-950 text-xs font-black uppercase tracking-wider whitespace-nowrap"
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-zinc-950 text-xs font-black uppercase tracking-wider whitespace-nowrap flex-shrink-0"
                 >
                   Save
                 </button>
