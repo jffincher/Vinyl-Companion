@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Type, Schema } from "@google/genai";
 import {
   getServerAI,
-  GEMINI_MODEL,
+  GEMINI_FAST_MODEL,
   generateContentWithRetry,
   extractJsonText,
   formatGeminiError,
@@ -10,6 +10,8 @@ import {
 import { checkRateLimit } from "../../../../lib/rateLimit";
 import { RecordItem, MixTrack } from "../../../../types";
 import { VinylFormatFilter, isRecordFormatMatch } from "../../../../services/formatUtils";
+
+export const maxDuration = 26;
 
 const djSetSchema: Schema = {
   type: Type.OBJECT,
@@ -109,71 +111,60 @@ export async function POST(request: NextRequest) {
       relevantRecords = formatPool;
     }
 
-    relevantRecords = [...relevantRecords].sort(() => 0.5 - Math.random()).slice(0, 200);
+    relevantRecords = [...relevantRecords].sort(() => 0.5 - Math.random()).slice(0, 35);
 
-    const simplifiedCollection = relevantRecords.map((r) => ({
-      id: r.id,
-      artist: String(r.artist || "").slice(0, 120),
-      title: String(r.title || "").slice(0, 150),
-      genre: Array.isArray(r.genre) ? r.genre.slice(0, 5).map((g) => String(g).slice(0, 40)).join(", ") : "",
-      year: typeof r.year === "number" ? r.year : 0,
-      format: String(r.format || "").slice(0, 80),
-      styles: Array.isArray(r.styles) ? r.styles.slice(0, 5).map((s) => String(s).slice(0, 40)).join(", ") : "",
-      durationSeconds: typeof r.totalDurationSeconds === "number" ? r.totalDurationSeconds : undefined,
-      tracklist: Array.isArray(r.tracklist)
-        ? r.tracklist.slice(0, 20).map((t) => ({
-            title: String(t.title || "").slice(0, 100),
-            pos: String(t.position || "").slice(0, 12),
-            dur: String(t.duration || "").slice(0, 12),
-          }))
-        : undefined,
-    }));
+    const compactLines = relevantRecords.map((r) => {
+      const genres = Array.isArray(r.genre)
+        ? r.genre.slice(0, 3).map((g) => String(g).slice(0, 24)).join("/")
+        : "";
+      const styles = Array.isArray(r.styles)
+        ? r.styles.slice(0, 3).map((s) => String(s).slice(0, 24)).join("/")
+        : "";
+      const dur = typeof r.totalDurationSeconds === "number" ? ` ~${Math.round(r.totalDurationSeconds / 60)}m` : "";
+      const tracks =
+        Array.isArray(r.tracklist) && r.tracklist.length > 0
+          ? " | tracks: " +
+            r.tracklist
+              .slice(0, 8)
+              .map(
+                (t) =>
+                  `${String(t.position || "").slice(0, 6)}:${String(t.title || "").slice(0, 50)}${
+                    t.duration ? `(${String(t.duration).slice(0, 8)})` : ""
+                  }`
+              )
+              .join(", ")
+          : "";
+      return `${r.id} | ${String(r.artist || "").slice(0, 70)} - ${String(r.title || "").slice(0, 80)} (${typeof r.year === "number" ? r.year : 0}) [${genres}${styles ? `; ${styles}` : ""}] {${String(r.format || "").slice(0, 40)}}${dur}${tracks}`;
+    });
 
     const formatConstraint =
       formatFilter === "7_INCH"
-        ? 'FORMAT REQUIREMENT: 7" Vinyl Only DJ Set (45 RPM singles). Every track must be drawn strictly from 7" records. Note the 45-DJ styling in the description.'
+        ? '7" Vinyl Only (45 RPM singles).'
         : formatFilter === "12_INCH"
-        ? 'FORMAT REQUIREMENT: 12" Vinyl Only DJ Set (12" singles, maxi-singles, and EPs). Every track must be drawn strictly from 12" records. Note the 12" extended mix flow in the description.'
-        : 'FORMAT REQUIREMENT: Mix of all vinyl formats (including full LP album tracks, 12" singles, and 7" records). Mix album tracks and singles seamlessly.';
+        ? '12" Vinyl Only (maxi-singles/EPs).'
+        : "Mix all vinyl formats (LP album tracks, 12\", and 7\" singles).";
 
-    const prompt = `
-      Act as a professional DJ preparing a set for a live performance.
-      Create a DJ set that lasts approximately ${totalMinutes} minutes using tracks FROM THE DATA PROVIDED BELOW.
+    const prompt = `Build a ~${totalMinutes}-minute DJ set using ONLY the records below.
+Genre: ${genre} | Similarity: ${similarity}% | Format: ${formatConstraint}
+Rules: Use only valid record IDs from the list; pick ONE specific track per record; estimate missing track lengths (~5m); total near ${totalMinutes * 60}s; order intro -> build -> peak -> cool-down; write a concise 1-2 sentence description.
 
-      Target Genre: ${genre}
-      Similarity Level: ${similarity}% (Higher means tracks should be very similar in style/energy, lower means more eclectic)
-      Format Selection: ${formatFilter === "7_INCH" ? '7" Singles Only' : formatFilter === "12_INCH" ? '12" Only' : "All Formats (incl. LP)"}
-
-      ${formatConstraint}
-
-      CRITICAL RULES:
-      1. Only use record IDs that exist in the provided list.
-      2. DO NOT SELECT THE ENTIRE ALBUM. Instead, pick ONE SPECIFIC TRACK from each record you select.
-      3. Use the "durationSeconds" field (if available) or the individual track "dur" field to calculate the total set time.
-      4. If duration is missing, estimate it (Single track: ~5m).
-      5. The sum of durations for all selected tracks should be as close as possible to ${totalMinutes * 60} seconds.
-      6. Order the tracks for a professional DJ flow (intro, build-up, peak, cool-down).
-      7. The similarity level ${similarity}% should guide how closely the tracks match in mood and sub-genre.
-
-      Return a JSON object with:
-      - setName: A cool name for the DJ set
-      - description: A professional DJ's notes on the set's progression, mentioning the format selection and total duration.
-      - selectedTracks: Array of objects with { recordId, trackTitle, trackPosition, trackDuration }
-      - estimatedTotalTime: The total time in minutes (sum of track durations / 60)
-
-      Library Data:
-      ${JSON.stringify(simplifiedCollection)}
-    `;
+Records:
+${compactLines.join("\n")}`;
 
     const ai = getServerAI();
-    const response = await generateContentWithRetry(ai, {
-      model: GEMINI_MODEL,
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: djSetSchema,
+    const response = await generateContentWithRetry(
+      ai,
+      {
+        model: GEMINI_FAST_MODEL,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: djSetSchema,
+          maxOutputTokens: 1200,
+        },
       },
-    });
+      1
+    );
 
     const text = response.text;
     if (!text) {

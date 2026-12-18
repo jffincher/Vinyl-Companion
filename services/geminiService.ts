@@ -13,10 +13,59 @@ async function postGeminiEndpoint<T>(endpoint: string, payload: unknown): Promis
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
+    if (response.status === 504 || response.status === 502) {
+      throw new Error("The Mixer took too long to respond. Please try again.");
+    }
     throw new Error(data?.error || `Request failed with status ${response.status}`);
   }
 
   return data as T;
+}
+
+function slimCollectionForMixer(
+  collection: RecordItem[],
+  genre: string,
+  maxItems = 45
+) {
+  const lowerGenre = (genre || "").trim().toLowerCase();
+  const matching =
+    lowerGenre && lowerGenre !== "mixed"
+      ? collection.filter(
+          (r) =>
+            (Array.isArray(r.genre) &&
+              r.genre.some((g) => g.toLowerCase().includes(lowerGenre))) ||
+            (Array.isArray(r.styles) &&
+              r.styles.some((s) => s.toLowerCase().includes(lowerGenre)))
+        )
+      : [];
+
+  const sourcePool = matching.length >= 6 ? matching : collection;
+  const sampled = [...sourcePool].sort(() => 0.5 - Math.random()).slice(0, maxItems);
+
+  const byId = new Map<number, RecordItem>();
+  const slim = sampled.map((r) => {
+    byId.set(r.id, r);
+    return {
+      id: r.id,
+      artist: r.artist,
+      title: r.title,
+      genre: Array.isArray(r.genre) ? r.genre.slice(0, 3) : [],
+      styles: Array.isArray(r.styles) ? r.styles.slice(0, 3) : [],
+      year: r.year,
+      format: r.format,
+      totalDurationSeconds: r.totalDurationSeconds,
+      tracklist: Array.isArray(r.tracklist) ? r.tracklist.slice(0, 8) : undefined,
+    };
+  });
+
+  return { slim, byId };
+}
+
+function rehydrateMixTracks(tracks: MixTrack[], byId: Map<number, RecordItem>): MixTrack[] {
+  return (Array.isArray(tracks) ? tracks : []).map((t) => ({
+    ...t,
+    record: byId.get(t.record?.id) || t.record,
+  }));
 }
 
 export const generatePlaylist = async (
@@ -30,16 +79,18 @@ export const generatePlaylist = async (
     throw new Error("Collection is empty. Cannot generate playlist.");
   }
 
-  return postGeminiEndpoint<{ name: string; description: string; tracks: MixTrack[] }>(
+  const { slim, byId } = slimCollectionForMixer(collection, genre, 45);
+  const res = await postGeminiEndpoint<{ name: string; description: string; tracks: MixTrack[] }>(
     "/api/gemini/playlist",
     {
-      collection,
+      collection: slim,
       genre,
       vibe,
       trackCount,
       formatFilter,
     }
   );
+  return { ...res, tracks: rehydrateMixTracks(res.tracks, byId) };
 };
 
 export const generateDJSet = async (
@@ -58,18 +109,20 @@ export const generateDJSet = async (
     throw new Error("Collection is empty. Cannot generate DJ set.");
   }
 
-  return postGeminiEndpoint<{
+  const { slim, byId } = slimCollectionForMixer(collection, genre, 45);
+  const res = await postGeminiEndpoint<{
     name: string;
     description: string;
     tracks: MixTrack[];
     estimatedTotalTime: number;
   }>("/api/gemini/dj-set", {
-    collection,
+    collection: slim,
     genre,
     totalMinutes,
     similarity,
     formatFilter,
   });
+  return { ...res, tracks: rehydrateMixTracks(res.tracks, byId) };
 };
 
 const TRIVIA_STORAGE_KEY = "vinyllens_trivia_cache_v1";

@@ -4,6 +4,7 @@ import { RecordItem, MixTrack } from '../types';
 import { generatePlaylist, generateDJSet } from '../services/geminiService';
 import { fetchReleaseDetails, parseDurationToSeconds } from '../services/discogsService';
 import { triggerHaptic } from '../services/haptics';
+import { safeSetStorageItem } from '../lib/safeStorage';
 import { 
   VinylFormatFilter, 
   is7InchRecord, 
@@ -122,44 +123,51 @@ export const PlaylistView: React.FC<{
           (Array.isArray(r.styles) && r.styles.some(s => s.toLowerCase().includes(genre.toLowerCase())))
         );
         
-        // Take a random pool of up to 40 records to fetch durations for
+        // Take a focused pool of up to 15 records so DJ Set generation stays fast
         const poolSource = genreFiltered.length >= 3 ? genreFiltered : formatFilteredCollection;
         const shuffled = [...poolSource].sort(() => 0.5 - Math.random());
-        const pool = shuffled.length > 40 ? shuffled.slice(0, 40) : shuffled;
-        
-        // Sequential fetch with delay to avoid rate limits
-        const updatedPool: RecordItem[] = [];
-        for (let idx = 0; idx < pool.length; idx++) {
-          const record = pool[idx];
-          if (record.totalDurationSeconds) {
-            updatedPool.push(record);
-            continue;
-          }
-          setStatusMessage(`Checking track lengths (${idx + 1}/${pool.length})...`);
-          
-          try {
-            const details = await fetchReleaseDetails(record.releaseId, apiToken);
-            if (details && details.tracklist) {
-              const totalSeconds = details.tracklist.reduce((acc: number, track: any) => {
-                return acc + parseDurationToSeconds(track.duration);
-              }, 0);
-              updatedPool.push({ ...record, totalDurationSeconds: totalSeconds, tracklist: details.tracklist });
-            } else {
-              updatedPool.push(record);
-            }
-          } catch {
-            updatedPool.push(record);
-          }
-          // Small delay between requests
-          await new Promise(resolve => setTimeout(resolve, apiToken ? 200 : 500));
+        const pool = shuffled.length > 15 ? shuffled.slice(0, 15) : shuffled;
+
+        const missing = pool.filter((r) => !r.totalDurationSeconds).slice(0, 8);
+        const enrichedById = new Map<number, RecordItem>();
+
+        setStatusMessage(
+          missing.length > 0
+            ? `Checking track lengths (${missing.length} records)...`
+            : 'Curating the perfect sequence...'
+        );
+
+        const CONCURRENCY = 4;
+        for (let i = 0; i < missing.length; i += CONCURRENCY) {
+          const batch = missing.slice(i, i + CONCURRENCY);
+          await Promise.all(
+            batch.map(async (record) => {
+              try {
+                const details = await fetchReleaseDetails(record.releaseId, apiToken);
+                if (details && Array.isArray(details.tracklist)) {
+                  const totalSeconds = details.tracklist.reduce((acc: number, track: { duration?: string }) => {
+                    return acc + parseDurationToSeconds(track.duration || '');
+                  }, 0);
+                  enrichedById.set(record.id, {
+                    ...record,
+                    totalDurationSeconds: totalSeconds,
+                    tracklist: details.tracklist,
+                  });
+                }
+              } catch {
+                // Skip duration fetch errors; server will estimate length
+              }
+            })
+          );
         }
 
-        // Update main collection cache if possible
-        if (updateCollection) {
-          const updatedMap = new Map(updatedPool.map(p => [p.id, p]));
-          const newCollection = collection.map(r => updatedMap.get(r.id) || r);
+        const updatedPool = pool.map((record) => enrichedById.get(record.id) || record);
+
+        // Update main collection cache if any new tracklists were loaded
+        if (updateCollection && enrichedById.size > 0) {
+          const newCollection = collection.map((r) => enrichedById.get(r.id) || r);
           updateCollection(newCollection);
-          localStorage.setItem('vinyl_collection_cache', JSON.stringify(newCollection));
+          safeSetStorageItem('vinyl_collection_cache', JSON.stringify(newCollection));
         }
 
         setStatusMessage('Curating the perfect sequence...');
@@ -168,6 +176,7 @@ export const PlaylistView: React.FC<{
           ...result,
           formatFilter
         });
+        triggerHaptic('success');
       }
     } catch (err: any) {
       setError(err.message || "Something went wrong while mixing.");

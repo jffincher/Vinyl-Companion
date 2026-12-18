@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Type, Schema } from "@google/genai";
 import {
   getServerAI,
-  GEMINI_MODEL,
+  GEMINI_FAST_MODEL,
   generateContentWithRetry,
   extractJsonText,
   formatGeminiError,
@@ -10,6 +10,8 @@ import {
 import { checkRateLimit } from "../../../../lib/rateLimit";
 import { RecordItem, MixTrack } from "../../../../types";
 import { VinylFormatFilter, isRecordFormatMatch } from "../../../../services/formatUtils";
+
+export const maxDuration = 26;
 
 const playlistSchema: Schema = {
   type: Type.OBJECT,
@@ -114,62 +116,60 @@ export async function POST(request: NextRequest) {
       relevantRecords = formatPool;
     }
 
-    relevantRecords = [...relevantRecords].sort(() => 0.5 - Math.random()).slice(0, 200);
+    const maxCandidates = Math.min(35, Math.max(trackCount * 3, 20));
+    relevantRecords = [...relevantRecords].sort(() => 0.5 - Math.random()).slice(0, maxCandidates);
 
-    const simplifiedCollection = relevantRecords.map((r) => ({
-      id: r.id,
-      artist: String(r.artist || "").slice(0, 120),
-      title: String(r.title || "").slice(0, 150),
-      genre: Array.isArray(r.genre) ? r.genre.slice(0, 5).map((g) => String(g).slice(0, 40)).join(", ") : "",
-      year: typeof r.year === "number" ? r.year : 0,
-      styles: Array.isArray(r.styles) ? r.styles.slice(0, 5).map((s) => String(s).slice(0, 40)).join(", ") : "",
-      format: String(r.format || "").slice(0, 80),
-      tracklist: Array.isArray(r.tracklist)
-        ? r.tracklist.slice(0, 20).map((t) => ({
-            title: String(t.title || "").slice(0, 100),
-            pos: String(t.position || "").slice(0, 12),
-            dur: String(t.duration || "").slice(0, 12),
-          }))
-        : undefined,
-    }));
+    const compactLines = relevantRecords.map((r) => {
+      const genres = Array.isArray(r.genre)
+        ? r.genre.slice(0, 3).map((g) => String(g).slice(0, 24)).join("/")
+        : "";
+      const styles = Array.isArray(r.styles)
+        ? r.styles.slice(0, 3).map((s) => String(s).slice(0, 24)).join("/")
+        : "";
+      const tracks =
+        Array.isArray(r.tracklist) && r.tracklist.length > 0
+          ? " | tracks: " +
+            r.tracklist
+              .slice(0, 8)
+              .map(
+                (t) =>
+                  `${String(t.position || "").slice(0, 6)}:${String(t.title || "").slice(0, 50)}${
+                    t.duration ? `(${String(t.duration).slice(0, 8)})` : ""
+                  }`
+              )
+              .join(", ")
+          : "";
+      return `${r.id} | ${String(r.artist || "").slice(0, 70)} - ${String(r.title || "").slice(0, 80)} (${typeof r.year === "number" ? r.year : 0}) [${genres}${styles ? `; ${styles}` : ""}] {${String(r.format || "").slice(0, 40)}}${tracks}`;
+    });
 
     const formatConstraint =
       formatFilter === "7_INCH"
-        ? 'FORMAT REQUIREMENT: 7" Singles Only (45 RPM). You MUST only pick tracks from 7" records. Channel the punchy energy of 7-inch vinyl singles in the playlist name and notes.'
+        ? 'Only pick tracks from 7" singles (45 RPM).'
         : formatFilter === "12_INCH"
-        ? 'FORMAT REQUIREMENT: 12" Vinyl Only (12" singles, maxi-singles, EPs). You MUST only pick tracks from 12" records. Channel extended 12-inch club cuts and deep grooves in the playlist name and notes.'
-        : 'FORMAT REQUIREMENT: Mix of all vinyl formats (including full LP albums, 12" singles, and 7" records). Seamlessly integrate LP album tracks with singles.';
+        ? 'Only pick tracks from 12" vinyl singles, maxi-singles, or EPs.'
+        : "Mix all vinyl formats (LP album tracks, 12\", and 7\" singles).";
 
-    const prompt = `
-      Act as a world-class music curator and DJ with deep knowledge of vinyl culture.
-      Create a seamless mix of exactly ${trackCount} tracks FROM THE DATA PROVIDED BELOW.
+    const prompt = `Create a seamless vinyl mix of exactly ${trackCount} tracks using ONLY the records below.
+Genre: ${genre} | Vibe: ${vibe} | Format: ${formatConstraint}
+Rules: Use only valid record IDs from the list; pick ONE specific track per record; order for smooth flow; write a creative playlistName and a concise description (1-2 sentences).
 
-      Target Genre: ${genre}
-      Desired Vibe: ${vibe}
-      Format Selection: ${formatFilter === "7_INCH" ? '7" Singles Only' : formatFilter === "12_INCH" ? '12" Only' : "All Formats (incl. LP)"}
-
-      ${formatConstraint}
-
-      CRITICAL RULES:
-      1. Only use record IDs that exist in the provided list.
-      2. DO NOT SELECT THE ENTIRE ALBUM. Instead, pick ONE SPECIFIC TRACK from each record you select.
-      3. Order the tracks so they flow perfectly together (consider genre, era, and energy).
-      4. The playlist name should be creative, evocative, and related to the vibe.
-      5. The description should explain WHY these tracks were chosen, how they transition, and acknowledge the vinyl format mix.
-
-      Library Data (Subset):
-      ${JSON.stringify(simplifiedCollection)}
-    `;
+Records:
+${compactLines.join("\n")}`;
 
     const ai = getServerAI();
-    const response = await generateContentWithRetry(ai, {
-      model: GEMINI_MODEL,
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: playlistSchema,
+    const response = await generateContentWithRetry(
+      ai,
+      {
+        model: GEMINI_FAST_MODEL,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: playlistSchema,
+          maxOutputTokens: 1024,
+        },
       },
-    });
+      1
+    );
 
     const text = response.text;
     if (!text) {
