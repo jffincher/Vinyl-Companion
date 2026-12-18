@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { Capacitor } from '@capacitor/core';
 import { RecordItem } from '../types';
 import { triggerHaptic } from '../services/haptics';
+import { isAppleTouchDevice } from '../lib/safeStorage';
 import { Download, Shuffle, ArrowLeftRight, LayoutGrid, Check, Image as ImageIcon, RefreshCw } from 'lucide-react';
 
 interface CollageViewProps {
@@ -40,8 +41,14 @@ const BACKDROPS: Record<BackdropTheme, { label: string; hex: string; textHex: st
 const MAX_GRID_DIMENSION = 100;
 const MAX_CANVAS_EDGE = 7680;
 const MAX_CANVAS_AREA = 48_000_000;
+// iOS & iPadOS Safari enforce a hard ~16.7MP canvas backing-store ceiling
+const IOS_MAX_CANVAS_EDGE = 4096;
+const IOS_MAX_CANVAS_AREA = 16_000_000;
 
 function computeExportMetrics(rows: number, cols: number, gapPreset: GapPreset, showCaption: boolean) {
+  const isAppleMobile = isAppleTouchDevice();
+  const maxEdge = isAppleMobile ? IOS_MAX_CANVAS_EDGE : MAX_CANVAS_EDGE;
+  const maxArea = isAppleMobile ? IOS_MAX_CANVAS_AREA : MAX_CANVAS_AREA;
   const gapRatio = gapPreset === 'none' ? 0 : gapPreset === 'tight' ? 0.035 : 0.09;
   const maxDimension = Math.max(rows, cols);
 
@@ -60,9 +67,9 @@ function computeExportMetrics(rows: number, cols: number, gapPreset: GapPreset, 
   let metrics = computeDims(tileSize);
   while (
     tileSize > 32 &&
-    (metrics.width > MAX_CANVAS_EDGE ||
-      metrics.height > MAX_CANVAS_EDGE ||
-      metrics.width * metrics.height > MAX_CANVAS_AREA)
+    (metrics.width > maxEdge ||
+      metrics.height > maxEdge ||
+      metrics.width * metrics.height > maxArea)
   ) {
     tileSize = Math.max(32, Math.floor(tileSize * 0.88));
     metrics = computeDims(tileSize);
@@ -538,16 +545,28 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
 
       const fileName = `vinyl-companion-collage-${rows}x${cols}.jpg`;
 
-      if (Capacitor.isNativePlatform() && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        const file = new File([blob], fileName, { type: 'image/jpeg' });
-        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            files: [file],
-            title: 'Vinyl Companion Sleeve Collage',
-          });
-          triggerHaptic('success');
-          showStatus(`Prepared ${rows}×${cols} sleeve collage (${exportMetrics.width}×${exportMetrics.height} px).`);
-          return;
+      if (
+        (Capacitor.isNativePlatform() || isAppleTouchDevice()) &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function'
+      ) {
+        try {
+          const file = new File([blob], fileName, { type: 'image/jpeg' });
+          if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              title: 'Vinyl Companion Sleeve Collage',
+            });
+            triggerHaptic('success');
+            showStatus(`Prepared ${rows}×${cols} sleeve collage (${exportMetrics.width}×${exportMetrics.height} px).`);
+            return;
+          }
+        } catch (shareErr: unknown) {
+          if (shareErr instanceof Error && shareErr.name === 'AbortError') {
+            showStatus('Save cancelled.');
+            return;
+          }
+          // Fall through to standard anchor download if Share Sheet is unavailable
         }
       }
 

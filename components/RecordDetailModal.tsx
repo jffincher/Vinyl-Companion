@@ -5,6 +5,7 @@ import { RecordItem, ReleaseDetails } from '../types';
 import { generateAlbumTrivia } from '../services/geminiService';
 import { fetchReleaseDetails } from '../services/discogsService';
 import { triggerHaptic } from '../services/haptics';
+import { safeGetStorageItem } from '../lib/safeStorage';
 
 interface RecordDetailModalProps {
   record: RecordItem;
@@ -74,7 +75,7 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({ record, on
     setImageError(false);
     setIsFullscreen(false);
 
-    const token = typeof window !== 'undefined' ? localStorage.getItem('discogs_token') || undefined : undefined;
+    const token = safeGetStorageItem('discogs_token') || undefined;
 
     fetchReleaseDetails(record.releaseId || record.id, token)
       .then(releaseData => {

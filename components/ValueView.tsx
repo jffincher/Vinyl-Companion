@@ -11,6 +11,11 @@ import {
   saveCachedLivePrices,
 } from '../services/discogsService';
 import { triggerHaptic } from '../services/haptics';
+import {
+  safeGetStorageItem,
+  safeSetStorageItem,
+  safeRemoveStorageItem,
+} from '../lib/safeStorage';
 import { Key, X, ExternalLink, Check, RefreshCw, Disc3, Search, Play, Pause } from 'lucide-react';
 
 interface ValueViewProps {
@@ -104,9 +109,9 @@ export const ValueView: React.FC<ValueViewProps> = ({
   useEffect(() => {
     const controller = new AbortController();
     if (typeof window !== 'undefined') {
-      const token = propToken ?? (localStorage.getItem('discogs_token') || '');
-      const user = propUsername || localStorage.getItem('discogs_username') || '';
-      const savedCurrency = localStorage.getItem('vinyl_currency');
+      const token = propToken ?? (safeGetStorageItem('discogs_token') || '');
+      const user = propUsername || safeGetStorageItem('discogs_username') || '';
+      const savedCurrency = safeGetStorageItem('vinyl_currency');
       setCurrency(savedCurrency === 'GBP' ? 'GBP' : 'USD');
       setApiToken(token);
       setTokenInput(token);
@@ -138,13 +143,13 @@ export const ValueView: React.FC<ValueViewProps> = ({
 
     triggerHaptic('medium');
     setApiToken(cleanToken);
-    localStorage.setItem('discogs_token', cleanToken);
+    safeSetStorageItem('discogs_token', cleanToken);
     if (onUpdateToken) onUpdateToken(cleanToken);
 
     setShowTokenModal(false);
     showToast('✓ Discogs Token connected! Scanning your real marketplace record values in the background...');
 
-    const user = propUsername || localStorage.getItem('discogs_username') || '';
+    const user = propUsername || safeGetStorageItem('discogs_username') || '';
     if (user && user !== 'Demo Collector' && propRealCollectionValue === undefined) {
       loadRealCollectionValue(user, cleanToken);
     }
@@ -155,7 +160,7 @@ export const ValueView: React.FC<ValueViewProps> = ({
     onPauseScan?.();
     setApiToken('');
     setTokenInput('');
-    localStorage.removeItem('discogs_token');
+    safeRemoveStorageItem('discogs_token');
     if (onUpdateToken) onUpdateToken('');
     setLocalRealCollectionValue(null);
     setConfirmRemoveToken(false);
@@ -167,7 +172,7 @@ export const ValueView: React.FC<ValueViewProps> = ({
     triggerHaptic('selection');
     const newCurrency = currency === 'USD' ? 'GBP' : 'USD';
     setCurrency(newCurrency);
-    localStorage.setItem('vinyl_currency', newCurrency);
+    safeSetStorageItem('vinyl_currency', newCurrency);
   };
 
   const formatConverted = useCallback(

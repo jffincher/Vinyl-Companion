@@ -39,6 +39,11 @@ import {
   PriceSuggestions,
 } from '../services/discogsService';
 import { triggerHaptic } from '../services/haptics';
+import {
+  safeGetStorageItem,
+  safeSetStorageItem,
+  safeRemoveStorageItem,
+} from '../lib/safeStorage';
 import { RecordCard } from '../components/RecordCard';
 import { PWAInstallButton, OfflineIndicator } from '../components/PWAInstallPrompt';
 
@@ -266,8 +271,8 @@ export default function App() {
     }
     setCollection(initialCollection);
 
-    const savedUser = localStorage.getItem('discogs_username');
-    const savedToken = localStorage.getItem('discogs_token');
+    const savedUser = safeGetStorageItem('discogs_username');
+    const savedToken = safeGetStorageItem('discogs_token');
     
     if (savedUser) {
       setUsername(savedUser);
@@ -507,15 +512,15 @@ export default function App() {
       if (cleanUser.toLowerCase() === 'demo') {
         setUsername('Demo Collector');
         setCollection(MOCK_COLLECTION);
-        localStorage.setItem('discogs_username', 'Demo Collector');
-        localStorage.setItem('vinyl_collection_cache', JSON.stringify(MOCK_COLLECTION));
+        safeSetStorageItem('discogs_username', 'Demo Collector');
+        safeSetStorageItem('vinyl_collection_cache', JSON.stringify(MOCK_COLLECTION));
         return;
       }
       setUsername(cleanUser);
       setApiToken(cleanToken);
-      localStorage.setItem('discogs_username', cleanUser);
-      if (cleanToken) localStorage.setItem('discogs_token', cleanToken);
-      else localStorage.removeItem('discogs_token');
+      safeSetStorageItem('discogs_username', cleanUser);
+      if (cleanToken) safeSetStorageItem('discogs_token', cleanToken);
+      else safeRemoveStorageItem('discogs_token');
       syncCollection(cleanUser, cleanToken, true);
     }
   };
@@ -526,10 +531,10 @@ export default function App() {
     valueScanRunningRef.current = false;
     setIsScanningValues(false);
     setRealCollectionValue(null);
-    localStorage.removeItem('discogs_username');
-    localStorage.removeItem('discogs_token');
-    localStorage.removeItem('vinyl_collection_cache');
-    localStorage.removeItem('vinyl_currency');
+    safeRemoveStorageItem('discogs_username');
+    safeRemoveStorageItem('discogs_token');
+    safeRemoveStorageItem('vinyl_collection_cache');
+    safeRemoveStorageItem('vinyl_currency');
     setUsername('');
     setApiToken('');
     setCollection([]);
@@ -787,8 +792,8 @@ export default function App() {
                         triggerHaptic('medium');
                         setUsername('Demo Collector');
                         setCollection(MOCK_COLLECTION);
-                        localStorage.setItem('discogs_username', 'Demo Collector');
-                        localStorage.setItem('vinyl_collection_cache', JSON.stringify(MOCK_COLLECTION));
+                        safeSetStorageItem('discogs_username', 'Demo Collector');
+                        safeSetStorageItem('vinyl_collection_cache', JSON.stringify(MOCK_COLLECTION));
                     }}
                     className="w-full bg-primary-950/80 hover:bg-primary-900 text-purple-300 border border-purple-500/30 hover:border-purple-400/60 font-bold py-3.5 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-xs uppercase tracking-widest active:scale-95"
                 >
@@ -1177,14 +1182,14 @@ export default function App() {
                 onUpdateToken={(newToken) => {
                     setApiToken(newToken);
                     if (newToken) {
-                      localStorage.setItem('discogs_token', newToken);
+                      safeSetStorageItem('discogs_token', newToken);
                       setValueScanPaused(false);
                     } else {
                       valueScanAbortRef.current?.abort();
                       valueScanRunningRef.current = false;
                       setIsScanningValues(false);
                       setRealCollectionValue(null);
-                      localStorage.removeItem('discogs_token');
+                      safeRemoveStorageItem('discogs_token');
                     }
                 }}
                 livePrices={livePrices}
@@ -1260,7 +1265,7 @@ export default function App() {
                                     if (!cleanUser) return;
                                     triggerHaptic('medium');
                                     setUsername(cleanUser);
-                                    localStorage.setItem('discogs_username', cleanUser);
+                                    safeSetStorageItem('discogs_username', cleanUser);
                                     setInputUsername('');
                                     setView(ViewState.COLLECTION);
                                     syncCollection(cleanUser, apiToken || undefined, true);
@@ -1303,7 +1308,7 @@ export default function App() {
                                     if (clean) {
                                         triggerHaptic('medium');
                                         setApiToken(clean);
-                                        localStorage.setItem('discogs_token', clean);
+                                        safeSetStorageItem('discogs_token', clean);
                                         setInputToken('');
                                         setSettingsFeedback('✓ Token saved and active for live valuations!');
                                         setTimeout(() => setSettingsFeedback(''), 4000);
@@ -1323,7 +1328,7 @@ export default function App() {
                                                 triggerHaptic('light');
                                                 setApiToken('');
                                                 setInputToken('');
-                                                localStorage.removeItem('discogs_token');
+                                                safeRemoveStorageItem('discogs_token');
                                                 setConfirmClearToken(false);
                                                 setSettingsFeedback('Token removed.');
                                                 setTimeout(() => setSettingsFeedback(''), 3000);
@@ -1386,8 +1391,8 @@ export default function App() {
                             triggerHaptic('medium');
                             setUsername('Demo Collector');
                             setCollection(MOCK_COLLECTION);
-                            localStorage.setItem('discogs_username', 'Demo Collector');
-                            localStorage.setItem('vinyl_collection_cache', JSON.stringify(MOCK_COLLECTION));
+                            safeSetStorageItem('discogs_username', 'Demo Collector');
+                            safeSetStorageItem('vinyl_collection_cache', JSON.stringify(MOCK_COLLECTION));
                             setView(ViewState.COLLECTION);
                         }} 
                         className="w-full flex justify-between items-center bg-primary-950 border border-primary-800 p-4 rounded-xl hover:border-purple-500/50 transition-all group"
@@ -1622,9 +1627,9 @@ export default function App() {
             const clean = newToken.trim();
             setApiToken(clean);
             if (clean) {
-              localStorage.setItem('discogs_token', clean);
+              safeSetStorageItem('discogs_token', clean);
             } else {
-              localStorage.removeItem('discogs_token');
+              safeRemoveStorageItem('discogs_token');
             }
             setValueScanPaused(false);
           }}
