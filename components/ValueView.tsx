@@ -266,7 +266,7 @@ export const ValueView: React.FC<ValueViewProps> = ({
   const handleRefreshValuation = async () => {
     triggerHaptic('medium');
     setIsRefreshing(true);
-    const user = propUsername || localStorage.getItem('discogs_username') || '';
+    const user = propUsername || safeGetStorageItem('discogs_username') || '';
 
     if (apiToken && user && user !== 'Demo Collector') {
       await loadRealCollectionValue(user, apiToken);

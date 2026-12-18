@@ -148,9 +148,7 @@ export default function App() {
   const [toast, setToast] = useState<{ message: string; type?: 'success' | 'info' } | null>(null);
 
   // Persistent background valuation state (keeps scanning across tab changes)
-  const [livePrices, setLivePrices] = useState<Record<number, PriceSuggestions>>(() =>
-    loadCachedLivePrices()
-  );
+  const [livePrices, setLivePrices] = useState<Record<number, PriceSuggestions>>({});
   const [realCollectionValue, setRealCollectionValue] = useState<PriceSuggestions | null>(null);
   const [isLoadingRealValue, setIsLoadingRealValue] = useState(false);
   const [isScanningValues, setIsScanningValues] = useState(false);
@@ -215,7 +213,7 @@ export default function App() {
       }, baseCollection);
 
       setCollection(updatedData);
-      localStorage.setItem('vinyl_collection_cache', JSON.stringify(updatedData));
+      safeSetStorageItem('vinyl_collection_cache', JSON.stringify(updatedData));
       
       if (updatedData.length === 0) {
           setSyncMessage("Discogs library empty.");
@@ -258,13 +256,36 @@ export default function App() {
 
   useEffect(() => {
     setIsMounted(true);
+    const cachedLive = loadCachedLivePrices();
+    if (Object.keys(cachedLive).length > 0) {
+      setLivePrices(cachedLive);
+      livePricesRef.current = cachedLive;
+    }
+
     let initialCollection: RecordItem[] = MOCK_COLLECTION;
-    // Load collection from cache or default mock
+    // Load and sanitize collection from cache or fall back to sample library
     try {
-      const cached = localStorage.getItem('vinyl_collection_cache');
+      const cached = safeGetStorageItem('vinyl_collection_cache');
       const parsed = cached ? JSON.parse(cached) : [];
       if (Array.isArray(parsed) && parsed.length > 0) {
-        initialCollection = parsed;
+        const sanitized = parsed
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((item, idx) => ({
+            ...(item as unknown as RecordItem),
+            id: Number(item.id) || idx + 1,
+            releaseId: Number(item.releaseId) || Number(item.id) || idx + 1,
+            title: typeof item.title === 'string' ? item.title : 'Untitled Release',
+            artist: typeof item.artist === 'string' ? item.artist : 'Unknown Artist',
+            year: Number.isFinite(Number(item.year)) ? Number(item.year) : 0,
+            format: typeof item.format === 'string' ? item.format : 'Vinyl',
+            genre: Array.isArray(item.genre) ? item.genre.filter((g): g is string => typeof g === 'string') : [],
+            styles: Array.isArray(item.styles) ? item.styles.filter((s): s is string => typeof s === 'string') : [],
+            addedDate: typeof item.addedDate === 'string' ? item.addedDate : '',
+            coverImage: typeof item.coverImage === 'string' ? item.coverImage : '',
+          }));
+        if (sanitized.length > 0) {
+          initialCollection = sanitized;
+        }
       }
     } catch {
       // Ignore invalid local cache and fall back to sample collection
@@ -287,6 +308,7 @@ export default function App() {
     const seen = new Set<number>();
     const ids: number[] = [];
     for (const item of collection) {
+      if (!item) continue;
       const rid = item.releaseId || item.id;
       if (rid && !seen.has(rid)) {
         seen.add(rid);
@@ -579,15 +601,19 @@ export default function App() {
     const uniqueFormatsMap = new Map<string, number>();
 
     collection.forEach(item => {
-      const fmt = (item.format || '').toLowerCase();
+      if (!item) return;
+      const rawFmt = typeof item.format === 'string' ? item.format : '';
+      const fmt = rawFmt.toLowerCase();
       if (fmt.includes('picture disc')) pictureDiscs++;
       if (fmt.includes('vinyl') || fmt.includes('lp') || fmt.includes('12"') || fmt.includes('7"')) vinyl++;
       if (fmt.includes('cassette')) cassette++;
       if (fmt.includes('cd') || fmt.includes('compact disc')) cd++;
 
-      if (item.format) {
-        const primary = item.format.split(';')[0].trim();
-        uniqueFormatsMap.set(primary, (uniqueFormatsMap.get(primary) || 0) + 1);
+      if (rawFmt) {
+        const primary = rawFmt.split(';')[0].trim();
+        if (primary) {
+          uniqueFormatsMap.set(primary, (uniqueFormatsMap.get(primary) || 0) + 1);
+        }
       }
     });
 
@@ -601,17 +627,17 @@ export default function App() {
   }, [collection]);
 
   const filteredCollection = useMemo(() => {
-    let filtered = collection;
+    let filtered = collection.filter(Boolean);
 
     // 1. Text search across title, artist, genre, styles, and format (e.g. searching "picture disc")
     if (searchTerm.trim()) {
       const term = searchTerm.toLowerCase().trim();
       filtered = filtered.filter(item => 
-        item.title.toLowerCase().includes(term) ||
-        item.artist.toLowerCase().includes(term) ||
-        (item.format && item.format.toLowerCase().includes(term)) ||
-        item.genre.some(g => g.toLowerCase().includes(term)) ||
-        (item.styles && item.styles.some(s => s.toLowerCase().includes(term)))
+        (item.title || '').toLowerCase().includes(term) ||
+        (item.artist || '').toLowerCase().includes(term) ||
+        (typeof item.format === 'string' && item.format.toLowerCase().includes(term)) ||
+        (Array.isArray(item.genre) && item.genre.some(g => typeof g === 'string' && g.toLowerCase().includes(term))) ||
+        (Array.isArray(item.styles) && item.styles.some(s => typeof s === 'string' && s.toLowerCase().includes(term)))
       );
     }
 
@@ -619,24 +645,25 @@ export default function App() {
     if (selectedFormat !== 'all') {
       if (selectedFormat === 'picture_disc') {
         filtered = filtered.filter(item => 
-          item.format && item.format.toLowerCase().includes('picture disc')
+          typeof item.format === 'string' && item.format.toLowerCase().includes('picture disc')
         );
       } else if (selectedFormat === 'vinyl') {
         filtered = filtered.filter(item => {
-          const fmt = (item.format || '').toLowerCase();
+          const fmt = (typeof item.format === 'string' ? item.format : '').toLowerCase();
           return fmt.includes('vinyl') || fmt.includes('lp') || fmt.includes('12"') || fmt.includes('7"');
         });
       } else if (selectedFormat === 'cassette') {
         filtered = filtered.filter(item => 
-          item.format && item.format.toLowerCase().includes('cassette')
+          typeof item.format === 'string' && item.format.toLowerCase().includes('cassette')
         );
       } else if (selectedFormat === 'cd') {
-        filtered = filtered.filter(item => 
-          item.format && (item.format.toLowerCase().includes('cd') || item.format.toLowerCase().includes('compact disc'))
-        );
+        filtered = filtered.filter(item => {
+          const fmt = (typeof item.format === 'string' ? item.format : '').toLowerCase();
+          return fmt.includes('cd') || fmt.includes('compact disc');
+        });
       } else {
         filtered = filtered.filter(item => 
-          item.format && item.format.toLowerCase().includes(selectedFormat.toLowerCase())
+          typeof item.format === 'string' && item.format.toLowerCase().includes(selectedFormat.toLowerCase())
         );
       }
     }
@@ -645,12 +672,13 @@ export default function App() {
     if (showDuplicatesOnly) {
       const counts = new Map<string, number>();
       collection.forEach(item => {
-        const key = `${item.artist.toLowerCase()}|${item.title.toLowerCase()}`;
+        if (!item) return;
+        const key = `${(item.artist || '').toLowerCase()}|${(item.title || '').toLowerCase()}`;
         counts.set(key, (counts.get(key) || 0) + 1);
       });
       
       filtered = filtered.filter(item => {
-        const key = `${item.artist.toLowerCase()}|${item.title.toLowerCase()}`;
+        const key = `${(item.artist || '').toLowerCase()}|${(item.title || '').toLowerCase()}`;
         return (counts.get(key) || 0) > 1;
       });
     }
@@ -665,8 +693,12 @@ export default function App() {
       if (typeof aValue === 'string' && typeof bValue === 'string') {
           return sortOrder === 'asc' ? aValue.localeCompare(bValue) : bValue.localeCompare(aValue);
       }
-      if (sortKey === 'year') return sortOrder === 'asc' ? (a.year - b.year) : (b.year - a.year);
-      if (sortKey === 'addedDate') return sortOrder === 'asc' ? a.addedDate.localeCompare(b.addedDate) : b.addedDate.localeCompare(a.addedDate);
+      if (sortKey === 'year') return sortOrder === 'asc' ? ((Number(a.year) || 0) - (Number(b.year) || 0)) : ((Number(b.year) || 0) - (Number(a.year) || 0));
+      if (sortKey === 'addedDate') {
+        const aDate = typeof a.addedDate === 'string' ? a.addedDate : '';
+        const bDate = typeof b.addedDate === 'string' ? b.addedDate : '';
+        return sortOrder === 'asc' ? aDate.localeCompare(bDate) : bDate.localeCompare(aDate);
+      }
       return 0;
     });
   }, [filteredCollection, sortKey, sortOrder]);
