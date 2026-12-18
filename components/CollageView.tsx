@@ -575,7 +575,7 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
   const isLoadingImages = isLoadingCovers && loadedCount < totalUniqueCovers;
 
   return (
-    <div className="p-4 pb-24 space-y-5 animate-fade-in bg-primary-950 text-primary-100">
+    <div className="p-4 sm:p-6 safe-area-px pb-24 space-y-5 animate-fade-in bg-primary-950 text-primary-100">
       {/* Header Title & Metrics */}
       <div className="flex items-start justify-between gap-3">
         <div>
@@ -635,10 +635,10 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
           </div>
         </div>
 
-        <div className="w-full max-h-[300px] min-h-[150px] bg-primary-950 rounded-xl border border-primary-800/80 flex items-center justify-center p-2 overflow-hidden">
+        <div className="w-full max-h-[300px] sm:max-h-[420px] min-h-[150px] bg-primary-950 rounded-xl border border-primary-800/80 flex items-center justify-center p-2 overflow-hidden">
           <canvas
             ref={previewCanvasRef}
-            className="max-w-full max-h-[280px] w-auto h-auto rounded shadow-xl object-contain"
+            className="max-w-full max-h-[280px] sm:max-h-[400px] w-auto h-auto rounded shadow-xl object-contain"
           />
         </div>
       </div>

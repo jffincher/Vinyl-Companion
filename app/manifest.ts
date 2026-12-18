@@ -4,15 +4,15 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
     name: 'Vinyl Companion',
-    short_name: 'Vinyl Companion',
+    short_name: 'Vinyl Comp',
     description:
-      'A mobile-first vinyl record collection manager that visualizes Discogs stats, scans live marketplace values, and curates AI playlists and sleeve collages.',
+      'A responsive vinyl record collection manager for iPhone, iPad, and web that visualizes Discogs stats, scans barcodes and live marketplace values, and curates AI playlists and sleeve collages.',
     start_url: '/',
     scope: '/',
     display: 'standalone',
-    orientation: 'portrait',
-    background_color: '#09090b',
-    theme_color: '#09090b',
+    orientation: 'any',
+    background_color: '#1e0836',
+    theme_color: '#1e0836',
     categories: ['music', 'entertainment', 'utilities'],
     icons: [
       {

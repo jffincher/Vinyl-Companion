@@ -340,7 +340,7 @@ export const ValueView: React.FC<ValueViewProps> = ({
   const visibleRecords = showAllAssets ? sortedRecords : sortedRecords.slice(0, 25);
 
   return (
-    <div className="p-4 pb-24 h-full flex flex-col animate-fade-in space-y-4">
+    <div className="p-4 sm:p-6 safe-area-px pb-24 h-full flex flex-col animate-fade-in space-y-4">
       {/* Toast Notification Banner */}
       {statusToast && (
         <div className="bg-gradient-to-r from-purple-950 via-primary-900 to-purple-950 border border-purple-500/60 text-purple-100 text-xs font-bold px-4 py-3 rounded-2xl shadow-2xl flex items-center justify-between gap-3 animate-fade-in sticky top-2 z-30">

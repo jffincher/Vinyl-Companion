@@ -209,7 +209,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
   };
 
   return (
-    <div className="p-4 space-y-6 pb-24 animate-fade-in bg-primary-950">
+    <div className="p-4 sm:p-6 safe-area-px space-y-6 pb-24 animate-fade-in bg-primary-950">
       <div className="grid grid-cols-2 gap-4">
         <div className="bg-primary-900 p-5 rounded-2xl border border-primary-800 shadow-sm">
           <p className="text-primary-500 text-[10px] uppercase font-black tracking-widest">Collection Size</p>
@@ -358,7 +358,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 </span>
               </p>
             </div>
-            <div className="space-y-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {artistRecords.map((record) => (
                 <RecordCard
                   key={record.id}
@@ -441,7 +441,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   · {formatRecords.length} {formatRecords.length === 1 ? 'record' : 'records'}
                 </span>
               </p>
-              <div className="space-y-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {formatRecords.map((record) => (
                   <RecordCard
                     key={record.id}

@@ -118,8 +118,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ collection, onOpenColl
   };
 
   return (
-    <div className="bg-primary-950 text-primary-100 p-4 space-y-4 animate-fade-in pb-24">
-      <div className="flex justify-between items-center gap-2">
+    <div className="bg-primary-950 text-primary-100 p-4 sm:p-6 safe-area-px space-y-4 animate-fade-in pb-24">
+      <div className="flex flex-wrap justify-between items-center gap-2">
         <h2 className="text-2xl font-black text-white tracking-tighter">Reports & Export</h2>
         <div className="flex items-center gap-2">
           {onOpenCollage && (

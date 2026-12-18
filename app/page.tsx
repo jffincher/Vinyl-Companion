@@ -698,8 +698,8 @@ export default function App() {
 
   if (!username) {
     return (
-      <div className="flex flex-col h-full w-full max-w-md mx-auto bg-primary-950 px-5 py-6 overflow-y-auto">
-         <div className="bg-primary-900 w-full rounded-3xl border border-primary-800 p-7 shadow-2xl relative overflow-hidden my-auto flex-shrink-0">
+      <div className="flex flex-col h-full w-full bg-primary-950 safe-area-pt safe-area-pb safe-area-px py-6 overflow-y-auto">
+         <div className="bg-primary-900 w-full max-w-md mx-auto rounded-3xl border border-primary-800 p-6 sm:p-8 shadow-2xl relative overflow-hidden my-auto flex-shrink-0">
             <div className="absolute -top-12 -right-12 w-32 h-32 bg-primary-500/10 rounded-full blur-3xl"></div>
             <div className="flex flex-col items-center mb-6 relative z-10">
                 <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-primary-600 to-blue-900 flex items-center justify-center text-white mb-4 shadow-2xl shadow-primary-900/40 transform -rotate-3 hover:rotate-0 transition-transform">
@@ -802,14 +802,15 @@ export default function App() {
   }
 
   return (
-    <div className="flex flex-col h-full w-full max-w-md mx-auto bg-primary-950 shadow-2xl relative overflow-hidden text-primary-100">
+    <div className="flex flex-col h-full w-full bg-primary-950 relative overflow-hidden text-primary-100">
       <OfflineIndicator />
-      <header className="bg-primary-950/95 backdrop-blur z-10 px-4 safe-area-pt pb-4 border-b border-primary-900">
-        <div className="flex justify-between items-center mb-4 gap-2">
+      <header className="bg-primary-950/95 backdrop-blur z-10 safe-area-pt pb-3 sm:pb-4 border-b border-primary-900">
+        <div className="w-full max-w-5xl mx-auto safe-area-px sm:px-6">
+        <div className="flex justify-between items-center mb-3 sm:mb-4 gap-2">
             <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
-                    <VinylRecordIcon className="w-6 h-6 text-primary-400" />
-                    <h1 className="text-2xl font-black text-white tracking-tighter">Vinyl Companion</h1>
+                <div className="flex items-center gap-2 mb-0.5">
+                    <VinylRecordIcon className="w-6 h-6 text-primary-400 flex-shrink-0" />
+                    <h1 className="text-xl sm:text-2xl font-black text-white tracking-tighter truncate">Vinyl Companion</h1>
                 </div>
                 <p className={`text-[9px] uppercase font-black tracking-widest ${isSyncing ? 'text-primary-400 animate-pulse' : 'text-primary-600'}`}>
                     {syncMessage || (collection.length > 0 ? `${collection.length} Records in cache` : "Library pending")}
@@ -1052,6 +1053,7 @@ export default function App() {
                 </div>
             </div>
         )}
+        </div>
       </header>
 
       {/* Global Status / Action Toast Banner */}
@@ -1074,8 +1076,9 @@ export default function App() {
       )}
 
       <main className="flex-1 overflow-y-auto bg-primary-950">
+        <div className="w-full max-w-5xl mx-auto">
         {view === ViewState.COLLECTION && (
-          <div className="p-4 space-y-3 pb-24 animate-fade-in">
+          <div className="p-4 sm:p-6 safe-area-px space-y-3 pb-24 animate-fade-in">
              {username === 'Demo Collector' && (
                 <div className="bg-gradient-to-r from-primary-900 via-purple-950/70 to-primary-900 border border-purple-500/40 rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-lg">
                     <div className="min-w-0">
@@ -1136,9 +1139,11 @@ export default function App() {
                   </button>
                 </div>
              ) : (
-                paginatedItems.map(record => (
-                  <RecordCard key={record.id} record={record} onClick={() => setSelectedRecord(record)} />
-                ))
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {paginatedItems.map(record => (
+                    <RecordCard key={record.id} record={record} onClick={() => setSelectedRecord(record)} />
+                  ))}
+                </div>
              )}
              {totalPages > 1 && (
                 <div className="flex justify-center items-center gap-4 mt-8 mb-4">
@@ -1216,7 +1221,7 @@ export default function App() {
           />
         )}
         {view === ViewState.SETTINGS && (
-            <div className="p-6 animate-fade-in space-y-6">
+            <div className="p-4 sm:p-6 pb-24 max-w-2xl mx-auto animate-fade-in space-y-6">
                 <h2 className="text-2xl font-black text-white tracking-tighter mb-2">Account Settings</h2>
                 
                 <div className="bg-primary-900 rounded-3xl border border-primary-800 p-6 space-y-5 shadow-sm">
@@ -1428,17 +1433,19 @@ export default function App() {
                 </div>
             </div>
         )}
+        </div>
       </main>
 
-      <nav className="bg-primary-950 border-t border-primary-900 px-2 py-3.5 flex justify-between safe-area-pb shadow-[0_-10px_30px_rgba(0,0,0,0.5)]">
+      <nav className="bg-primary-950/95 backdrop-blur border-t border-primary-900 pt-2.5 safe-area-pb safe-area-px shadow-[0_-10px_30px_rgba(0,0,0,0.5)]">
+          <div className="w-full max-w-3xl mx-auto flex justify-between items-center gap-1">
           <div className="group relative flex-1 flex justify-center">
             <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 px-2 py-1 bg-primary-800 text-primary-100 text-[10px] font-bold rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-primary-700 shadow-xl">
               View Collection
               <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-primary-700"></div>
             </div>
-            <button onClick={() => handleNavChange(ViewState.COLLECTION)} className={`flex flex-col items-center gap-1 transition-all w-full whitespace-nowrap ${view === ViewState.COLLECTION ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
+            <button onClick={() => handleNavChange(ViewState.COLLECTION)} className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-all w-full whitespace-nowrap ${view === ViewState.COLLECTION ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
                 <CollectionIcon active={view === ViewState.COLLECTION} />
-                <span className="text-[8px] font-black uppercase tracking-wider">Library</span>
+                <span className="text-[9px] font-black uppercase tracking-wider">Library</span>
             </button>
           </div>
 
@@ -1447,9 +1454,9 @@ export default function App() {
               Collection Insights
               <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-primary-700"></div>
             </div>
-            <button onClick={() => handleNavChange(ViewState.STATS)} className={`flex flex-col items-center gap-1 transition-all w-full whitespace-nowrap ${view === ViewState.STATS ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
+            <button onClick={() => handleNavChange(ViewState.STATS)} className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-all w-full whitespace-nowrap ${view === ViewState.STATS ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
                 <StatsIcon active={view === ViewState.STATS} />
-                <span className="text-[8px] font-black uppercase tracking-wider">Stats</span>
+                <span className="text-[9px] font-black uppercase tracking-wider">Stats</span>
             </button>
           </div>
 
@@ -1458,9 +1465,9 @@ export default function App() {
               Market Valuation
               <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-primary-700"></div>
             </div>
-            <button onClick={() => handleNavChange(ViewState.VALUE)} className={`flex flex-col items-center gap-1 transition-all w-full whitespace-nowrap ${view === ViewState.VALUE ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
+            <button onClick={() => handleNavChange(ViewState.VALUE)} className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-all w-full whitespace-nowrap ${view === ViewState.VALUE ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
                 <ValueIcon active={view === ViewState.VALUE} />
-                <span className="text-[8px] font-black uppercase tracking-wider">Value</span>
+                <span className="text-[9px] font-black uppercase tracking-wider">Value</span>
             </button>
           </div>
 
@@ -1469,9 +1476,9 @@ export default function App() {
               AI Playlist Curator
               <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-primary-700"></div>
             </div>
-            <button onClick={() => handleNavChange(ViewState.PLAYLISTS)} className={`flex flex-col items-center gap-1 transition-all w-full whitespace-nowrap ${view === ViewState.PLAYLISTS ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
+            <button onClick={() => handleNavChange(ViewState.PLAYLISTS)} className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-all w-full whitespace-nowrap ${view === ViewState.PLAYLISTS ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
                 <PlaylistIcon active={view === ViewState.PLAYLISTS} />
-                <span className="text-[8px] font-black uppercase tracking-wider">Mixer</span>
+                <span className="text-[9px] font-black uppercase tracking-wider">Mixer</span>
             </button>
           </div>
 
@@ -1480,9 +1487,9 @@ export default function App() {
               Picture Sleeve Collage
               <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-primary-700"></div>
             </div>
-            <button onClick={() => handleNavChange(ViewState.COLLAGE)} className={`flex flex-col items-center gap-1 transition-all w-full whitespace-nowrap ${view === ViewState.COLLAGE ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
+            <button onClick={() => handleNavChange(ViewState.COLLAGE)} className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-all w-full whitespace-nowrap ${view === ViewState.COLLAGE ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
                 <CollageIcon active={view === ViewState.COLLAGE} />
-                <span className="text-[8px] font-black uppercase tracking-wider">Collage</span>
+                <span className="text-[9px] font-black uppercase tracking-wider">Collage</span>
             </button>
           </div>
 
@@ -1491,9 +1498,9 @@ export default function App() {
               Reports & Export
               <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-primary-700"></div>
             </div>
-            <button onClick={() => handleNavChange(ViewState.REPORTS)} className={`flex flex-col items-center gap-1 transition-all w-full whitespace-nowrap ${view === ViewState.REPORTS ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
+            <button onClick={() => handleNavChange(ViewState.REPORTS)} className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-all w-full whitespace-nowrap ${view === ViewState.REPORTS ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
                 <ReportsIcon active={view === ViewState.REPORTS} />
-                <span className="text-[8px] font-black uppercase tracking-wider">Reports</span>
+                <span className="text-[9px] font-black uppercase tracking-wider">Reports</span>
             </button>
           </div>
 
@@ -1502,10 +1509,11 @@ export default function App() {
               Settings & Profile
               <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-primary-700"></div>
             </div>
-            <button onClick={() => handleNavChange(ViewState.SETTINGS)} className={`flex flex-col items-center gap-1 transition-all w-full whitespace-nowrap ${view === ViewState.SETTINGS ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
+            <button onClick={() => handleNavChange(ViewState.SETTINGS)} className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-all w-full whitespace-nowrap ${view === ViewState.SETTINGS ? 'text-primary-400 scale-105' : 'text-primary-600 hover:text-primary-400'}`}>
                 <SettingsIcon active={view === ViewState.SETTINGS} />
-                <span className="text-[8px] font-black uppercase tracking-wider">Account</span>
+                <span className="text-[9px] font-black uppercase tracking-wider">Account</span>
             </button>
+          </div>
           </div>
       </nav>
 

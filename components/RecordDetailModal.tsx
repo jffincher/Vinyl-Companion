@@ -120,8 +120,11 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({ record, on
               referrerPolicy="no-referrer"
               className="max-w-full max-h-full object-contain shadow-2xl animate-scale-up"
             />
-            <button className="absolute top-6 right-6 text-white/50 hover:text-white transition-colors">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <button
+              aria-label="Close fullscreen cover"
+              className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] min-w-[44px] min-h-[44px] flex items-center justify-center rounded-2xl bg-black/40 text-white/80 hover:text-white transition-colors"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>
@@ -129,7 +132,7 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({ record, on
         )}
 
       {/* Modal Content */}
-      <div className="bg-primary-900 rounded-3xl shadow-2xl border border-primary-800 w-full max-w-lg relative flex flex-col max-h-[90vh] overflow-hidden z-10 animate-scale-up">
+      <div className="bg-primary-900 rounded-3xl shadow-2xl border border-primary-800 w-full max-w-lg md:max-w-3xl relative flex flex-col max-h-[90dvh] overflow-hidden z-10 animate-scale-up">
         
         {/* Close Button */}
         <button 
@@ -137,17 +140,18 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({ record, on
               triggerHaptic('light');
               onClose();
             }}
-            className="absolute top-4 right-4 z-20 bg-primary-950/60 hover:bg-primary-950 text-white rounded-2xl p-2.5 backdrop-blur border border-primary-800 transition-colors"
+            aria-label="Close record details"
+            className="absolute top-3.5 right-3.5 z-20 min-w-[44px] min-h-[44px] flex items-center justify-center bg-primary-950/70 hover:bg-primary-950 text-white rounded-2xl backdrop-blur border border-primary-800 transition-colors"
         >
             <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                 <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
             </svg>
         </button>
 
-        <div className="overflow-y-auto custom-scrollbar">
+        <div className="overflow-y-auto md:overflow-hidden md:grid md:grid-cols-[minmax(260px,42%)_1fr] custom-scrollbar flex-1 min-h-0">
             {/* Hero Image */}
             <div 
-              className="w-full aspect-square bg-primary-950 relative flex items-center justify-center cursor-zoom-in group/hero"
+              className="w-full aspect-square md:aspect-auto md:h-full md:min-h-[340px] bg-primary-950 relative flex items-center justify-center cursor-zoom-in group/hero"
               onClick={() => {
                 triggerHaptic('light');
                 setIsFullscreen(true);
@@ -172,13 +176,13 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({ record, on
                     </svg>
                  </div>
 
-                 <div className="absolute bottom-0 left-0 right-0 p-8">
-                      <h2 className="text-3xl font-black text-white leading-tight mb-2 uppercase tracking-tighter text-shadow">{record.title}</h2>
-                      <p className="text-xl text-primary-400 font-bold tracking-tight uppercase">{record.artist}</p>
+                 <div className="absolute bottom-0 left-0 right-0 p-5 sm:p-6 md:p-7">
+                      <h2 className="text-2xl sm:text-3xl font-black text-white leading-tight mb-1.5 uppercase tracking-tighter text-shadow">{record.title}</h2>
+                      <p className="text-base sm:text-lg text-primary-400 font-bold tracking-tight uppercase">{record.artist}</p>
                  </div>
             </div>
 
-            <div className="p-8 space-y-8">
+            <div className="p-5 sm:p-7 md:overflow-y-auto custom-scrollbar space-y-6 sm:space-y-8 safe-area-pb">
                 {/* Metadata Tags */}
                 <div className="flex flex-wrap gap-2.5">
                     {record.year > 0 && (

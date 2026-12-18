@@ -20,7 +20,9 @@ export function usePWAInstall() {
     setIsInstalled(isStandalone);
 
     const userAgent = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(userAgent));
+    const isIPadOS =
+      userAgent.includes('macintosh') && navigator.maxTouchPoints > 1;
+    setIsIOS(/iphone|ipad|ipod/.test(userAgent) || isIPadOS);
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
@@ -129,21 +131,21 @@ export const PWAInstallButton: React.FC<{ variant?: 'header' | 'card' }> = ({
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  className="text-primary-400 hover:text-white p-1"
+                  className="text-primary-400 hover:text-white min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-xl"
                   aria-label="Close install instructions"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-5 h-5" />
                 </button>
               </div>
               <p className="text-xs text-primary-200 leading-relaxed">
-                1. Tap the <strong>Share</strong> button in Safari&apos;s toolbar.
+                1. Tap the <strong>Share</strong> button in Safari&apos;s toolbar (bottom on iPhone, top-right on iPad Mini).
                 <br />
                 2. Scroll down and tap <strong>Add to Home Screen</strong>.
               </p>
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="w-full rounded-xl bg-purple-600 hover:bg-purple-500 py-2.5 text-xs font-black uppercase tracking-widest text-white"
+                className="w-full min-h-[44px] rounded-xl bg-purple-600 hover:bg-purple-500 py-2.5 text-xs font-black uppercase tracking-widest text-white"
               >
                 Got It
               </button>
@@ -183,7 +185,7 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed top-2 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-xl bg-amber-600/95 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white shadow-xl border border-amber-400/50">
+    <div className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-xl bg-amber-600/95 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white shadow-xl border border-amber-400/50 whitespace-nowrap">
       <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
       Offline Mode — Using Saved Library
     </div>

@@ -320,7 +320,7 @@ export const PlaylistView: React.FC<{
   }
 
   return (
-    <div className="p-6 pb-24 animate-fade-in h-full flex flex-col">
+    <div className="p-4 sm:p-6 safe-area-px pb-24 max-w-2xl mx-auto animate-fade-in h-full flex flex-col">
         <div className="mb-8 text-center">
             <div className="w-16 h-16 bg-primary-900/20 rounded-3xl flex items-center justify-center mx-auto mb-5 border border-primary-500/30">
                 <Music className="h-8 w-8 text-primary-400" />
