@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
-import { Capacitor } from '@capacitor/core';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { RecordItem } from '../types';
-import { Download, Filter, X, Disc3, LayoutGrid } from 'lucide-react';
+import { Download, Filter, X, Disc3, LayoutGrid, Check } from 'lucide-react';
 import { triggerHaptic } from '../services/haptics';
+import { downloadCsvFile } from '../lib/safeDownload';
 
 interface ReportsViewProps {
   collection: RecordItem[];
@@ -21,6 +21,27 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ collection, onOpenColl
   const [pictureDiscsOnly, setPictureDiscsOnly] = useState(false);
   const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current !== null) {
+        window.clearTimeout(statusTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showExportStatus = (msg: string) => {
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+    }
+    setExportStatus(msg);
+    statusTimerRef.current = window.setTimeout(() => {
+      setExportStatus(null);
+      statusTimerRef.current = null;
+    }, 4500);
+  };
 
   const safeCollection = useMemo(() => {
     if (!Array.isArray(collection)) return [];
@@ -130,46 +151,43 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ collection, onOpenColl
     ].join('\n');
 
     const fileName = `collection_export_${new Date().toISOString().split('T')[0]}.csv`;
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const result = await downloadCsvFile(
+      csvContent,
+      fileName,
+      'Vinyl Companion Collection Export'
+    );
 
-    let isNative = false;
-    try {
-      isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
-    } catch {
-      isNative = false;
+    if (result === 'shared') {
+      triggerHaptic('success');
+      showExportStatus(`Exported ${filteredCollection.length} records (${fileName}).`);
+    } else if (result === 'downloaded') {
+      triggerHaptic('success');
+      showExportStatus(`Downloaded ${fileName} (${filteredCollection.length} records).`);
+    } else if (result === 'cancelled') {
+      showExportStatus('Export cancelled.');
+    } else {
+      showExportStatus('Could not export CSV on this browser. Please try again in Safari.');
     }
-
-    if (
-      isNative &&
-      typeof navigator !== 'undefined' &&
-      typeof navigator.share === 'function'
-    ) {
-      try {
-        const file = new File([blob], fileName, { type: 'text/csv' });
-        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            files: [file],
-            title: 'Vinyl Companion Collection Export',
-          });
-          return;
-        }
-      } catch {
-        // Fall through to standard anchor download if share cancelled or unsupported
-      }
-    }
-
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', fileName);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
   };
 
   return (
     <div className="bg-primary-950 text-primary-100 p-4 sm:p-6 safe-area-px space-y-4 animate-fade-in pb-24">
+      {exportStatus && (
+        <div className="bg-primary-900 border border-purple-500/50 text-purple-100 text-xs font-bold px-4 py-2.5 rounded-2xl shadow-lg flex items-center justify-between gap-2 animate-fade-in">
+          <div className="flex items-center gap-2 min-w-0">
+            <Check className="w-4 h-4 text-green-400 flex-shrink-0" />
+            <span className="truncate">{exportStatus}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExportStatus(null)}
+            className="text-primary-400 hover:text-white p-1"
+            aria-label="Dismiss status"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap justify-between items-center gap-2">
         <h2 className="text-2xl font-black text-white tracking-tighter">Reports &amp; Export</h2>
         <div className="flex items-center gap-2">

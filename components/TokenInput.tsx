@@ -27,9 +27,22 @@ export const TokenInput: React.FC<TokenInputProps> = ({
   ariaLabel = 'Discogs Personal Access Token',
 }) => {
   const [showToken, setShowToken] = useState(false);
+  const [supportsTextSecurity, setSupportsTextSecurity] = useState(false);
   const [pasteStatus, setPasteStatus] = useState<'idle' | 'pasted' | 'empty' | 'blocked'>('idle');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    try {
+      setSupportsTextSecurity(
+        typeof CSS !== 'undefined' &&
+          typeof CSS.supports === 'function' &&
+          CSS.supports('-webkit-text-security', 'disc')
+      );
+    } catch {
+      setSupportsTextSecurity(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (autoFocus && !isAppleTouchDevice()) {
@@ -96,7 +109,8 @@ export const TokenInput: React.FC<TokenInputProps> = ({
         <input
           ref={inputRef}
           id={id}
-          type={showToken ? 'text' : 'password'}
+          name="discogs-api-token"
+          type={showToken || supportsTextSecurity ? 'text' : 'password'}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
@@ -105,9 +119,14 @@ export const TokenInput: React.FC<TokenInputProps> = ({
           autoCorrect="off"
           spellCheck={false}
           autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-form-type="other"
           inputMode="text"
           enterKeyHint="done"
-          className={`flex-1 min-w-0 bg-transparent px-3.5 ${inputPadY} text-primary-100 placeholder-primary-600 focus:outline-none font-mono text-xs`}
+          className={`flex-1 min-w-0 bg-transparent px-3.5 ${inputPadY} text-primary-100 placeholder-primary-600 focus:outline-none font-mono text-xs ${
+            !showToken && supportsTextSecurity ? 'mask-secret' : ''
+          }`}
         />
         <div className="flex items-center gap-0.5 pr-1.5 flex-shrink-0 border-l border-primary-800/80 pl-1">
           <button

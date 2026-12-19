@@ -42,6 +42,10 @@ a {
   touch-action: manipulation;
 }
 
+.mask-secret {
+  -webkit-text-security: disc;
+}
+
 #nl-badge-frame {
   top: env(safe-area-inset-top, 0px);
   bottom: auto !important;

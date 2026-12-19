@@ -574,10 +574,14 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
       const link = document.createElement('a');
       link.href = url;
       link.download = fileName;
+      link.rel = 'noopener';
+      link.style.display = 'none';
       document.body.appendChild(link);
       link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setTimeout(() => {
+        if (link.parentNode) link.parentNode.removeChild(link);
+      }, 1000);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
       triggerHaptic('success');
       showStatus(

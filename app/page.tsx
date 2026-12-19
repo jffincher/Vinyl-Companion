@@ -47,6 +47,7 @@ import {
 import { RecordCard } from '../components/RecordCard';
 import { TokenInput } from '../components/TokenInput';
 import { TabErrorBoundary } from '../components/TabErrorBoundary';
+import { downloadCsvFile } from '../lib/safeDownload';
 import { PWAInstallButton, OfflineIndicator } from '../components/PWAInstallPrompt';
 
 const ViewLoadingFallback = () => (
@@ -575,30 +576,25 @@ export default function App() {
     setView(ViewState.COLLECTION);
   };
 
-  const downloadDuplicatesCSV = () => {
+  const downloadDuplicatesCSV = async () => {
     if (filteredCollection.length === 0) return;
 
+    const escapeCell = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const headers = ['Title', 'Artist', 'Format', 'Year', 'Genre'];
     const csvContent = [
       headers.join(','),
-      ...filteredCollection.map(item => [
-        `"${item.title.replace(/"/g, '""')}"`,
-        `"${item.artist.replace(/"/g, '""')}"`,
-        `"${item.format.replace(/"/g, '""')}"`,
-        item.year,
-        `"${item.genre.join('; ')}"`
-      ].join(','))
+      ...filteredCollection.map((item) =>
+        [
+          escapeCell(item.title),
+          escapeCell(item.artist),
+          escapeCell(item.format),
+          item.year || '',
+          escapeCell(Array.isArray(item.genre) ? item.genre.join('; ') : ''),
+        ].join(',')
+      ),
     ].join('\n');
 
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', 'duplicates.csv');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    await downloadCsvFile(csvContent, 'duplicates.csv', 'Vinyl Companion Duplicates Export');
   };
 
   const formatStats = useMemo(() => {
