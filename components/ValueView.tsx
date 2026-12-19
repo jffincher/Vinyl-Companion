@@ -61,7 +61,7 @@ export const ValueView: React.FC<ValueViewProps> = ({
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
   const [localLivePrices, setLocalLivePrices] = useState<Record<number, PriceSuggestions>>(() =>
-    loadCachedLivePrices()
+    propLivePrices !== undefined ? {} : loadCachedLivePrices()
   );
   const [loadingPrices, setLoadingPrices] = useState<Record<number, boolean>>({});
   const [localRealCollectionValue, setLocalRealCollectionValue] = useState<PriceSuggestions | null>(null);
@@ -74,11 +74,19 @@ export const ValueView: React.FC<ValueViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAllAssets, setShowAllAssets] = useState<boolean>(false);
 
+  const safeCollection = useMemo(
+    () =>
+      Array.isArray(collection)
+        ? collection.filter((item): item is RecordItem => Boolean(item && typeof item === 'object'))
+        : [],
+    [collection]
+  );
+
   const livePrices = propLivePrices ?? localLivePrices;
   const realCollectionValue = propRealCollectionValue !== undefined ? propRealCollectionValue : localRealCollectionValue;
   const isLoadingRealValue = propIsLoadingRealValue ?? localIsLoadingRealValue;
   const isScanning = propIsScanning ?? false;
-  const scanProgress = propScanProgress ?? { done: 0, total: collection.length };
+  const scanProgress = propScanProgress ?? { done: 0, total: safeCollection.length };
 
   const showToast = useCallback((msg: string) => {
     setStatusToast(msg);
@@ -126,15 +134,15 @@ export const ValueView: React.FC<ValueViewProps> = ({
   const uniqueReleaseIds = useMemo(() => {
     const seen = new Set<number>();
     const ids: number[] = [];
-    for (const item of collection) {
-      const rid = item.releaseId || item.id;
-      if (rid && !seen.has(rid)) {
+    for (const item of safeCollection) {
+      const rid = Number(item.releaseId || item.id);
+      if (Number.isFinite(rid) && rid > 0 && !seen.has(rid)) {
         seen.add(rid);
         ids.push(rid);
       }
     }
     return ids;
-  }, [collection]);
+  }, [safeCollection]);
 
   const handleSaveToken = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -178,11 +186,16 @@ export const ValueView: React.FC<ValueViewProps> = ({
   const formatConverted = useCallback(
     (amount: number, fromCurrency = 'USD') => {
       const converted = convertCurrency(amount, fromCurrency, currency);
-      return new Intl.NumberFormat(currency === 'USD' ? 'en-US' : 'en-GB', {
-        style: 'currency',
-        currency,
-        maximumFractionDigits: 0,
-      }).format(converted);
+      const safeVal = Number.isFinite(converted) ? converted : 0;
+      try {
+        return new Intl.NumberFormat(currency === 'USD' ? 'en-US' : 'en-GB', {
+          style: 'currency',
+          currency,
+          maximumFractionDigits: 0,
+        }).format(safeVal);
+      } catch {
+        return `${currency === 'GBP' ? '£' : '$'}${Math.round(safeVal)}`;
+      }
     },
     [currency]
   );
@@ -201,17 +214,22 @@ export const ValueView: React.FC<ValueViewProps> = ({
     let maxSum = 0;
     let verifiedCount = 0;
 
-    const enriched = collection.map((item) => {
-      const rid = item.releaseId || item.id;
-      const live = livePrices[rid];
-      const hasLiveValue = Boolean(live && (live.median > 0 || live.max > 0 || live.min > 0));
+    const enriched = safeCollection.map((item) => {
+      const rid = Number(item.releaseId || item.id) || 0;
+      const live = rid ? livePrices?.[rid] : undefined;
+      const liveMin = typeof live?.min === 'number' && Number.isFinite(live.min) ? live.min : 0;
+      const liveMedian =
+        typeof live?.median === 'number' && Number.isFinite(live.median) ? live.median : 0;
+      const liveMax = typeof live?.max === 'number' && Number.isFinite(live.max) ? live.max : 0;
+      const liveCurrency = typeof live?.currency === 'string' && live.currency ? live.currency : 'USD';
+      const hasLiveValue = Boolean(live && (liveMedian > 0 || liveMax > 0 || liveMin > 0));
       const est = getEstimateData(item);
 
-      const minVal = hasLiveValue ? convertCurrency(live!.min, live!.currency, currency) : est.min;
+      const minVal = hasLiveValue ? convertCurrency(liveMin, liveCurrency, currency) : est.min;
       const avgVal = hasLiveValue
-        ? convertCurrency(live!.median, live!.currency, currency)
+        ? convertCurrency(liveMedian, liveCurrency, currency)
         : est.median;
-      const maxVal = hasLiveValue ? convertCurrency(live!.max, live!.currency, currency) : est.max;
+      const maxVal = hasLiveValue ? convertCurrency(liveMax, liveCurrency, currency) : est.max;
 
       if (hasLiveValue) verifiedCount++;
 
@@ -221,10 +239,21 @@ export const ValueView: React.FC<ValueViewProps> = ({
 
       return {
         ...item,
+        title: typeof item.title === 'string' ? item.title : 'Untitled Release',
+        artist: typeof item.artist === 'string' ? item.artist : 'Unknown Artist',
+        format: typeof item.format === 'string' ? item.format : '',
         releaseKey: rid,
         hasLiveValue,
         isCheckedNoData: Boolean(live && !hasLiveValue),
-        liveData: hasLiveValue ? live : undefined,
+        liveData: hasLiveValue
+          ? {
+              ...live!,
+              min: liveMin,
+              median: liveMedian,
+              max: liveMax,
+              currency: liveCurrency,
+            }
+          : undefined,
         displayPricing: {
           min: minVal,
           median: avgVal,
@@ -240,7 +269,7 @@ export const ValueView: React.FC<ValueViewProps> = ({
           return (
             r.title.toLowerCase().includes(q) ||
             r.artist.toLowerCase().includes(q) ||
-            (r.format && r.format.toLowerCase().includes(q))
+            r.format.toLowerCase().includes(q)
           );
         })
       : enriched;
@@ -261,7 +290,7 @@ export const ValueView: React.FC<ValueViewProps> = ({
       liveCount: verifiedCount,
       sortedRecords: sorted,
     };
-  }, [collection, livePrices, currency, sortMetric, searchQuery]);
+  }, [safeCollection, livePrices, currency, sortMetric, searchQuery]);
 
   const handleRefreshValuation = async () => {
     triggerHaptic('medium');
@@ -325,11 +354,16 @@ export const ValueView: React.FC<ValueViewProps> = ({
   };
 
   const formatDisplayAmount = (amount: number) => {
-    return new Intl.NumberFormat(currency === 'USD' ? 'en-US' : 'en-GB', {
-      style: 'currency',
-      currency,
-      maximumFractionDigits: 0,
-    }).format(amount);
+    const safeVal = Number.isFinite(amount) ? amount : 0;
+    try {
+      return new Intl.NumberFormat(currency === 'USD' ? 'en-US' : 'en-GB', {
+        style: 'currency',
+        currency,
+        maximumFractionDigits: 0,
+      }).format(safeVal);
+    } catch {
+      return `${currency === 'GBP' ? '£' : '$'}${Math.round(safeVal)}`;
+    }
   };
 
   const headerMin = realCollectionValue

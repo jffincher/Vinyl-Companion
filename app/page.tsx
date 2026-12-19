@@ -46,14 +46,22 @@ import {
 } from '../lib/safeStorage';
 import { RecordCard } from '../components/RecordCard';
 import { TokenInput } from '../components/TokenInput';
+import { TabErrorBoundary } from '../components/TabErrorBoundary';
 import { PWAInstallButton, OfflineIndicator } from '../components/PWAInstallPrompt';
 
+const ViewLoadingFallback = () => (
+  <div className="flex flex-col items-center justify-center min-h-[45vh] gap-3 text-primary-400">
+    <Disc3 className="w-8 h-8 animate-spin text-purple-400" />
+    <span className="text-[10px] font-black uppercase tracking-widest">Loading view...</span>
+  </div>
+);
+
 // Dynamically import client-only components to avoid SSR/prerender issues
-const StatsView = dynamic(() => import('../components/StatsView').then(mod => mod.StatsView), { ssr: false });
-const PlaylistView = dynamic(() => import('../components/PlaylistView').then(mod => mod.PlaylistView), { ssr: false });
-const CollageView = dynamic(() => import('../components/CollageView').then(mod => mod.CollageView), { ssr: false });
-const ValueView = dynamic(() => import('../components/ValueView').then(mod => mod.ValueView), { ssr: false });
-const ReportsView = dynamic(() => import('../components/ReportsView').then(mod => mod.ReportsView), { ssr: false });
+const StatsView = dynamic(() => import('../components/StatsView').then(mod => mod.StatsView), { ssr: false, loading: ViewLoadingFallback });
+const PlaylistView = dynamic(() => import('../components/PlaylistView').then(mod => mod.PlaylistView), { ssr: false, loading: ViewLoadingFallback });
+const CollageView = dynamic(() => import('../components/CollageView').then(mod => mod.CollageView), { ssr: false, loading: ViewLoadingFallback });
+const ValueView = dynamic(() => import('../components/ValueView').then(mod => mod.ValueView), { ssr: false, loading: ViewLoadingFallback });
+const ReportsView = dynamic(() => import('../components/ReportsView').then(mod => mod.ReportsView), { ssr: false, loading: ViewLoadingFallback });
 const RecordDetailModal = dynamic(() => import('../components/RecordDetailModal').then(mod => mod.RecordDetailModal), { ssr: false });
 const BarcodeScannerModal = dynamic(() => import('../components/BarcodeScannerModal').then(mod => mod.BarcodeScannerModal), { ssr: false });
 
@@ -1185,17 +1193,28 @@ export default function App() {
           </div>
         )}
         {view === ViewState.STATS && (
-          <StatsView
-            collection={collection}
-            token={apiToken}
-            username={username}
-            onSelectRecord={setSelectedRecord}
-            sharedRealValue={realCollectionValue}
-          />
+          <TabErrorBoundary tabName="Stats" tabKey="stats">
+            <StatsView
+              collection={collection}
+              token={apiToken}
+              username={username}
+              onSelectRecord={setSelectedRecord}
+              sharedRealValue={realCollectionValue}
+            />
+          </TabErrorBoundary>
         )}
-        {view === ViewState.PLAYLISTS && <PlaylistView collection={collection} updateCollection={setCollection} apiToken={apiToken} onSelectRecord={setSelectedRecord} />}
-        {view === ViewState.COLLAGE && <CollageView collection={collection} />}
+        {view === ViewState.PLAYLISTS && (
+          <TabErrorBoundary tabName="Mixer" tabKey="playlists">
+            <PlaylistView collection={collection} updateCollection={setCollection} apiToken={apiToken} onSelectRecord={setSelectedRecord} />
+          </TabErrorBoundary>
+        )}
+        {view === ViewState.COLLAGE && (
+          <TabErrorBoundary tabName="Collage" tabKey="collage">
+            <CollageView collection={collection} />
+          </TabErrorBoundary>
+        )}
         {view === ViewState.VALUE && (
+          <TabErrorBoundary tabName="Value" tabKey="value">
             <ValueView 
                 collection={collection} 
                 token={apiToken} 
@@ -1239,12 +1258,15 @@ export default function App() {
                 }}
                 onRefreshRealValue={() => loadRealCollectionValue(username, apiToken)}
             />
+          </TabErrorBoundary>
         )}
         {view === ViewState.REPORTS && (
-          <ReportsView
-            collection={collection}
-            onOpenCollage={() => handleNavChange(ViewState.COLLAGE)}
-          />
+          <TabErrorBoundary tabName="Reports" tabKey="reports">
+            <ReportsView
+              collection={collection}
+              onOpenCollage={() => handleNavChange(ViewState.COLLAGE)}
+            />
+          </TabErrorBoundary>
         )}
         {view === ViewState.SETTINGS && (
             <div className="p-4 sm:p-6 pb-24 max-w-2xl mx-auto animate-fade-in space-y-6">

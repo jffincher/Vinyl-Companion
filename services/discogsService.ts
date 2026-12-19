@@ -1,4 +1,5 @@
 import { RecordItem } from '../types';
+import { safeGetStorageItem, safeSetStorageItem } from '../lib/safeStorage';
 
 const MAX_RETRIES = 3;
 
@@ -127,16 +128,20 @@ export const fetchDiscogsCollection = async (
               : rawCover;
 
             return {
-              id: item.id,
-              releaseId: info.id,
-              title: info.title || "Untitled",
+              id: Number(item.id) || Number(info.id) || 0,
+              releaseId: Number(info.id) || Number(item.id) || 0,
+              title: typeof info.title === 'string' && info.title.trim() ? info.title : "Untitled",
               artist: artist,
-              year: info.year || 0,
-              genre: info.genres || [],
-              styles: info.styles || [],
+              year: Number.isFinite(Number(info.year)) ? Number(info.year) : 0,
+              genre: Array.isArray(info.genres)
+                ? info.genres.filter((g: unknown): g is string => typeof g === 'string')
+                : [],
+              styles: Array.isArray(info.styles)
+                ? info.styles.filter((s: unknown): s is string => typeof s === 'string')
+                : [],
               format: format,
               coverImage,
-              addedDate: item.date_added
+              addedDate: typeof item.date_added === 'string' ? item.date_added : ''
             };
           }).filter((item: any): item is RecordItem => item !== null);
 
@@ -201,8 +206,8 @@ export const convertCurrency = (
   fromCurrency: string = 'USD',
   toCurrency: 'USD' | 'GBP' = 'USD'
 ): number => {
-  if (!Number.isFinite(amount)) return 0;
-  const from = (fromCurrency || 'USD').toUpperCase();
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return 0;
+  const from = (typeof fromCurrency === 'string' && fromCurrency ? fromCurrency : 'USD').toUpperCase();
   if (from === toCurrency) return Math.round(amount);
 
   const fromToUsd = USD_RATES[from] ?? 1;
@@ -255,20 +260,30 @@ export const LIVE_PRICES_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export function loadCachedLivePrices(): Record<number, PriceSuggestions> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = localStorage.getItem(LIVE_PRICES_STORAGE_KEY);
+    const raw = safeGetStorageItem(LIVE_PRICES_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, PriceSuggestions>;
+    if (!parsed || typeof parsed !== 'object') return {};
     const now = Date.now();
     const valid: Record<number, PriceSuggestions> = {};
-    for (const [idStr, val] of Object.entries(parsed || {})) {
+    for (const [idStr, val] of Object.entries(parsed)) {
       const id = Number(idStr);
       if (
         Number.isFinite(id) &&
         val &&
+        typeof val === 'object' &&
         typeof val.median === 'number' &&
+        Number.isFinite(val.median) &&
         (!val.fetchedAt || now - val.fetchedAt < LIVE_PRICES_CACHE_TTL_MS)
       ) {
-        valid[id] = val;
+        valid[id] = {
+          min: typeof val.min === 'number' && Number.isFinite(val.min) ? val.min : 0,
+          median: val.median,
+          max: typeof val.max === 'number' && Number.isFinite(val.max) ? val.max : 0,
+          currency: typeof val.currency === 'string' && val.currency ? val.currency : 'USD',
+          source: val.source,
+          fetchedAt: typeof val.fetchedAt === 'number' ? val.fetchedAt : undefined,
+        };
       }
     }
     return valid;
@@ -280,7 +295,7 @@ export function loadCachedLivePrices(): Record<number, PriceSuggestions> {
 export function saveCachedLivePrices(prices: Record<number, PriceSuggestions>) {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(LIVE_PRICES_STORAGE_KEY, JSON.stringify(prices));
+    safeSetStorageItem(LIVE_PRICES_STORAGE_KEY, JSON.stringify(prices));
   } catch {
     // Ignore storage quota errors
   }
@@ -465,14 +480,16 @@ export const fetchCollectionValue = async (
 
 export const getEstimateData = (item: RecordItem) => {
   // Placeholder estimate only used when a record has not yet been scanned against live Discogs pricing
-  const base = (item.id % 50) + 15; 
-  const ageMultiplier = item.year > 0 && item.year < 1980 ? 1.8 : (item.year > 0 && item.year < 2000 ? 1.4 : 1);
+  const safeId = Math.abs(Number(item?.id) || 0);
+  const safeYear = Number(item?.year) || 0;
+  const base = (safeId % 50) + 15;
+  const ageMultiplier = safeYear > 0 && safeYear < 1980 ? 1.8 : safeYear > 0 && safeYear < 2000 ? 1.4 : 1;
   const estimatedMedian = Math.floor(base * 1.2 * ageMultiplier);
-  
-  return { 
-    min: Math.floor(estimatedMedian * 0.6), 
-    median: estimatedMedian, 
-    max: Math.floor(estimatedMedian * 2.5) 
+
+  return {
+    min: Math.floor(estimatedMedian * 0.6),
+    median: estimatedMedian,
+    max: Math.floor(estimatedMedian * 2.5),
   };
 };
 

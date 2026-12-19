@@ -167,7 +167,7 @@ export async function POST(request: NextRequest) {
     const upstream = await fetch(targetUrl, {
       method: "GET",
       headers,
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(8000),
       cache: "no-store",
     });
 
