@@ -505,51 +505,114 @@ export const parseDurationToSeconds = (duration: string): number => {
   return 0;
 };
 
-export const fetchReleaseDetails = async (releaseId: number, token?: string): Promise<any | null> => {
-  if (!releaseId) return null;
-  let attempts = 0;
-  while (attempts < MAX_RETRIES) {
-    try {
-      const response = await callDiscogsProxy({
-        action: 'release_details',
-        releaseId,
-        token: token?.trim() || undefined,
-      });
-      
-      if (!response) return null;
+export interface ReleaseDetailsMetaResult {
+  details: {
+    labels: string[];
+    tracklist: { position: string; title: string; duration: string }[];
+    notes?: string;
+  } | null;
+  rateRemaining: number | null;
+  retryAfterMs?: number;
+  status: number | null;
+}
 
-      if (response.status === 429) {
-        const retryAfter = parseInt(response.headers.get('Retry-After') || '10', 10) || 10;
-        await delay(retryAfter * 1000 + 1000);
-        attempts++;
-        continue;
+export const fetchReleaseDetailsWithMeta = async (
+  releaseId: number,
+  token?: string,
+  signal?: AbortSignal
+): Promise<ReleaseDetailsMetaResult> => {
+  if (!releaseId || !Number.isFinite(releaseId)) {
+    return { details: null, rateRemaining: null, status: null };
+  }
+
+  let lastRemaining: number | null = null;
+  let lastStatus: number | null = null;
+  const cleanToken = token?.trim().replace(/[^\x21-\x7E]/g, '') || undefined;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) {
+      return { details: null, rateRemaining: lastRemaining, status: lastStatus };
+    }
+    try {
+      const response = await callDiscogsProxy(
+        {
+          action: 'release_details',
+          releaseId,
+          token: cleanToken,
+        },
+        signal
+      );
+
+      if (!response) {
+        return { details: null, rateRemaining: lastRemaining, status: null };
       }
 
-      if (!response.ok) return null;
-      
+      lastStatus = response.status;
+      const rem = parseRateRemaining(response);
+      if (rem !== null) lastRemaining = rem;
+
+      if (response.status === 429) {
+        const retryAfterSec = Math.min(20, parseInt(response.headers.get('Retry-After') || '4', 10) || 4);
+        const retryAfterMs = retryAfterSec * 1000 + 300;
+        if (attempt === 0 && !signal?.aborted) {
+          await delay(retryAfterMs);
+          continue;
+        }
+        return { details: null, rateRemaining: 0, retryAfterMs, status: 429 };
+      }
+
+      if (response.status === 401 || response.status === 403 || response.status === 404) {
+        return { details: null, rateRemaining: lastRemaining, status: response.status };
+      }
+
+      if (!response.ok) {
+        return { details: null, rateRemaining: lastRemaining, status: response.status };
+      }
+
       const data = await response.json();
-      
-      const rawLabels: string[] = Array.isArray(data.labels)
-        ? data.labels.map((l: any) => l?.name).filter((n: unknown): n is string => typeof n === 'string' && n.trim().length > 0)
+      const rawLabels: string[] = Array.isArray(data?.labels)
+        ? data.labels
+            .map((l: any) => l?.name)
+            .filter((n: unknown): n is string => typeof n === 'string' && n.trim().length > 0)
         : [];
 
+      // Keep only real tracks from Discogs (exclude heading/index markers), preserving exact text verbatim
+      const rawTracklist = Array.isArray(data?.tracklist) ? data.tracklist : [];
+      const tracklist = rawTracklist
+        .filter((t: any) => {
+          if (!t || typeof t !== 'object') return false;
+          if (typeof t.type_ === 'string' && t.type_.toLowerCase() !== 'track') return false;
+          return typeof t.title === 'string' && t.title.trim().length > 0;
+        })
+        .map((t: any) => ({
+          position: typeof t.position === 'string' ? t.position.trim() : '',
+          title: t.title.trim(),
+          duration: typeof t.duration === 'string' ? t.duration.trim() : '',
+        }));
+
       return {
-        labels: Array.from(new Set(rawLabels)),
-        tracklist: Array.isArray(data.tracklist)
-          ? data.tracklist.map((t: any) => ({
-              position: t.position || '',
-              title: t.title || 'Untitled Track',
-              duration: t.duration || ''
-            }))
-          : [],
-        notes: data.notes
+        details: {
+          labels: Array.from(new Set(rawLabels)),
+          tracklist,
+          notes: typeof data?.notes === 'string' ? data.notes : undefined,
+        },
+        rateRemaining: lastRemaining,
+        status: response.status,
       };
     } catch {
-      attempts++;
-      if (attempts < MAX_RETRIES) await delay(1000 * attempts);
+      if (signal?.aborted) {
+        return { details: null, rateRemaining: lastRemaining, status: lastStatus };
+      }
+      if (attempt === 0) await delay(800);
     }
   }
-  return null;
+
+  return { details: null, rateRemaining: lastRemaining, status: lastStatus };
+};
+
+export const fetchReleaseDetails = async (releaseId: number, token?: string): Promise<any | null> => {
+  const result = await fetchReleaseDetailsWithMeta(releaseId, token);
+  return result.details;
 };
 
 export interface DiscogsBarcodeResult {

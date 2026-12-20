@@ -1,5 +1,6 @@
 import { RecordItem, MixTrack } from "../types";
 import { VinylFormatFilter } from "./formatUtils";
+import { parseDurationToSeconds } from "./discogsService";
 
 async function postGeminiEndpoint<T>(endpoint: string, payload: unknown): Promise<T> {
   const response = await fetch(endpoint, {
@@ -91,6 +92,120 @@ export const generatePlaylist = async (
     }
   );
   return { ...res, tracks: rehydrateMixTracks(res.tracks, byId) };
+};
+
+export interface VerifiedTrackMixCandidate {
+  record: RecordItem;
+  tracks: { position: string; title: string; duration: string }[];
+}
+
+export const generateTrackMix = async (params: {
+  candidates: VerifiedTrackMixCandidate[];
+  genre: string;
+  mood: string;
+  subMode: "PLAYLIST" | "DJ_SET";
+  trackCount: number;
+  setMinutes: number;
+  similarity: number;
+  signal?: AbortSignal;
+}): Promise<{
+  name: string;
+  description: string;
+  tracks: MixTrack[];
+  verifiedTotalSeconds: number;
+  timedTrackCount: number;
+}> => {
+  const { candidates, genre, mood, subMode, trackCount, setMinutes, similarity, signal } = params;
+  if (candidates.length === 0) {
+    throw new Error("No verified Discogs tracklists are available yet.");
+  }
+
+  const byId = new Map<number, VerifiedTrackMixCandidate>();
+  const slimCandidates = candidates.slice(0, 28).map((c) => {
+    byId.set(c.record.id, c);
+    return {
+      record: {
+        id: c.record.id,
+        releaseId: c.record.releaseId,
+        artist: c.record.artist,
+        title: c.record.title,
+        year: c.record.year,
+        genre: Array.isArray(c.record.genre) ? c.record.genre.slice(0, 3) : [],
+        styles: Array.isArray(c.record.styles) ? c.record.styles.slice(0, 3) : [],
+        format: c.record.format,
+      },
+      tracks: c.tracks.slice(0, 24).map((t) => ({
+        position: typeof t.position === "string" ? t.position.trim() : "",
+        title: typeof t.title === "string" ? t.title.trim() : "",
+        duration: typeof t.duration === "string" ? t.duration.trim() : "",
+      })),
+    };
+  });
+
+  const response = await fetch("/api/gemini/track-mix", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      candidates: slimCandidates,
+      genre,
+      mood,
+      subMode,
+      trackCount,
+      setMinutes,
+      similarity,
+    }),
+    signal,
+  });
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    if (response.status === 504 || response.status === 502) {
+      throw new Error("The Track Mix took too long to respond. Please try again.");
+    }
+    throw new Error(data?.error || `Request failed with status ${response.status}`);
+  }
+
+  // Rehydrate full local RecordItem (artwork, full metadata) and keep ONLY verified tracks
+  const tracks: MixTrack[] = (Array.isArray(data?.tracks) ? data.tracks : [])
+    .map((t: MixTrack) => {
+      const candidate = byId.get(t.record?.id);
+      if (!candidate) return null;
+      const exactMatch = candidate.tracks.find(
+        (ct) => ct.title === t.trackTitle && (ct.position || "") === (t.trackPosition || "")
+      );
+      if (!exactMatch) return null;
+      return {
+        record: candidate.record,
+        trackTitle: exactMatch.title,
+        trackPosition: exactMatch.position || undefined,
+        trackDuration: exactMatch.duration || undefined,
+        trackVerified: true,
+        flowNote: typeof t.flowNote === "string" ? t.flowNote : undefined,
+      };
+    })
+    .filter((t: MixTrack | null): t is MixTrack => t !== null);
+
+  if (tracks.length === 0) {
+    throw new Error("No verified tracks matched your selection. Please try again.");
+  }
+
+  let verifiedTotalSeconds = 0;
+  let timedTrackCount = 0;
+  for (const track of tracks) {
+    const sec = parseDurationToSeconds(track.trackDuration || "");
+    if (sec > 0) {
+      verifiedTotalSeconds += sec;
+      timedTrackCount += 1;
+    }
+  }
+
+  return {
+    name: typeof data?.name === "string" ? data.name : "Vinyl Track Mix",
+    description: typeof data?.description === "string" ? data.description : "",
+    tracks,
+    verifiedTotalSeconds,
+    timedTrackCount,
+  };
 };
 
 export const generateDJSet = async (

@@ -11,7 +11,7 @@ interface CollageViewProps {
   collection: RecordItem[];
 }
 
-type SourceFilter = 'all' | 'vinyl' | 'picture_disc';
+type SourceFilter = 'all' | 'vinyl' | 'picture_disc' | 'top_artists';
 type OrderMode = 'shuffle' | 'newest' | 'artist' | 'year';
 type GapPreset = 'none' | 'tight' | 'framed';
 type BackdropTheme = 'plum' | 'black' | 'white';
@@ -191,6 +191,7 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
   const [rowsInput, setRowsInput] = useState<string>('4');
   const [colsInput, setColsInput] = useState<string>('4');
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [selectedTopArtists, setSelectedTopArtists] = useState<string[]>([]);
   const [orderMode, setOrderMode] = useState<OrderMode>('shuffle');
   const [shuffleSeed, setShuffleSeed] = useState<number>(1);
   const [repeatToFill, setRepeatToFill] = useState<boolean>(true);
@@ -217,8 +218,53 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
     }, 4000);
   }, []);
 
+  const safeCollection = useMemo(
+    () =>
+      Array.isArray(collection)
+        ? collection.filter((item): item is RecordItem => Boolean(item && typeof item === 'object'))
+        : [],
+    [collection]
+  );
+
+  const getSafeArtistName = (item: RecordItem) => {
+    const raw = typeof item.artist === 'string' ? item.artist.trim() : '';
+    return raw || 'Unknown Artist';
+  };
+
+  const top10Artists = useMemo(() => {
+    const counts = new Map<string, { count: number; withCoversCount: number }>();
+    for (const item of safeCollection) {
+      const artist = getSafeArtistName(item);
+      const prev = counts.get(artist) || { count: 0, withCoversCount: 0 };
+      const hasCover = Boolean(item.coverImage && item.coverImage.trim());
+      counts.set(artist, {
+        count: prev.count + 1,
+        withCoversCount: prev.withCoversCount + (hasCover ? 1 : 0),
+      });
+    }
+    const entries = Array.from(counts.entries()).map(([name, info]) => ({
+      name,
+      count: info.count,
+      withCoversCount: info.withCoversCount,
+    }));
+    const nonUnknown = entries.filter((e) => e.name.toLowerCase() !== 'unknown artist');
+    const source = nonUnknown.length > 0 ? nonUnknown : entries;
+    return source
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      .slice(0, 10);
+  }, [safeCollection]);
+
+  // Keep selectedTopArtists valid when collection updates
+  useEffect(() => {
+    if (sourceFilter !== 'top_artists') return;
+    const validNames = new Set(top10Artists.map((a) => a.name));
+    setSelectedTopArtists((prev) => prev.filter((name) => validNames.has(name)));
+  }, [top10Artists, sourceFilter]);
+
+  const selectedArtistSet = useMemo(() => new Set(selectedTopArtists), [selectedTopArtists]);
+
   const filteredRecords = useMemo(() => {
-    let list = collection;
+    let list = safeCollection;
 
     if (sourceFilter === 'picture_disc') {
       list = list.filter((r) => (r.format || '').toLowerCase().includes('picture disc'));
@@ -229,12 +275,17 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
         const isDigitalOrCD = f.includes('cd') || f.includes('cassette') || f.includes('digital');
         return isVinyl && !isDigitalOrCD;
       });
+    } else if (sourceFilter === 'top_artists') {
+      if (selectedArtistSet.size === 0) {
+        return [];
+      }
+      list = list.filter((r) => selectedArtistSet.has(getSafeArtistName(r)));
     }
 
     // Prefer records that actually have cover artwork
     const withCovers = list.filter((r) => Boolean(r.coverImage && r.coverImage.trim()));
     return withCovers.length > 0 ? withCovers : list;
-  }, [collection, sourceFilter]);
+  }, [safeCollection, sourceFilter, selectedArtistSet]);
 
   const orderedRecords = useMemo(() => {
     const base = [...filteredRecords];
@@ -242,7 +293,7 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
       return base.sort((a, b) => (b.addedDate || '').localeCompare(a.addedDate || ''));
     }
     if (orderMode === 'artist') {
-      return base.sort((a, b) => a.artist.localeCompare(b.artist));
+      return base.sort((a, b) => getSafeArtistName(a).localeCompare(getSafeArtistName(b)));
     }
     if (orderMode === 'year') {
       return base.sort((a, b) => (b.year || 0) - (a.year || 0));
@@ -350,11 +401,17 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
         ctx.font = `700 ${fontSize}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const label = `Vinyl Companion · ${targetRows} × ${targetCols} Picture Sleeve Collage (${totalCells.toLocaleString()} sleeves)`;
+        const artistSuffix =
+          sourceFilter === 'top_artists' && selectedTopArtists.length > 0
+            ? selectedTopArtists.length === 1
+              ? ` · ${selectedTopArtists[0]}`
+              : ` · Top Artists (${selectedTopArtists.length})`
+            : '';
+        const label = `Vinyl Companion${artistSuffix} · ${targetRows} × ${targetCols} Collage (${totalCells.toLocaleString()} sleeves)`;
         ctx.fillText(label, metrics.width / 2, metrics.height - metrics.captionH / 2);
       }
     },
-    [backdrop, cellRecords, showCaption, totalCells]
+    [backdrop, cellRecords, showCaption, totalCells, sourceFilter, selectedTopArtists]
   );
 
   const repaintPreview = useCallback(() => {
@@ -543,7 +600,13 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
         throw new Error('Could not encode JPEG file on this device.');
       }
 
-      const fileName = `vinyl-companion-collage-${rows}x${cols}.jpg`;
+      const slug =
+        sourceFilter === 'top_artists' && selectedTopArtists.length > 0
+          ? selectedTopArtists.length === 1
+            ? `-${selectedTopArtists[0].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32) || 'artist'}`
+            : '-top-artists'
+          : '';
+      const fileName = `vinyl-companion-collage${slug}-${rows}x${cols}.jpg`;
 
       if (
         (Capacitor.isNativePlatform() || isAppleTouchDevice()) &&
@@ -750,14 +813,15 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
 
       {/* Sleeves Source & Style Options */}
       <div className="bg-primary-900/50 border border-primary-800 rounded-2xl p-4 space-y-4">
-        <div className="space-y-1.5">
+        <div className="space-y-2.5">
           <span className="block text-xs font-bold text-primary-200">Sleeves to Include</span>
-          <div className="grid grid-cols-3 gap-1.5 bg-primary-950 p-1 rounded-xl border border-primary-800">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-primary-950 p-1 rounded-xl border border-primary-800">
             {(
               [
                 { id: 'all', label: 'All Covers' },
                 { id: 'vinyl', label: 'Vinyl Only' },
                 { id: 'picture_disc', label: 'Picture Discs' },
+                { id: 'top_artists', label: 'Top 10 Artists' },
               ] as { id: SourceFilter; label: string }[]
             ).map((opt) => (
               <button
@@ -766,6 +830,9 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
                 onClick={() => {
                   triggerHaptic('selection');
                   setSourceFilter(opt.id);
+                  if (opt.id === 'top_artists' && selectedTopArtists.length === 0 && top10Artists.length > 0) {
+                    setSelectedTopArtists(top10Artists.map((a) => a.name));
+                  }
                 }}
                 className={`min-h-[40px] px-2 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all ${
                   sourceFilter === opt.id
@@ -777,6 +844,102 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
               </button>
             ))}
           </div>
+
+          {sourceFilter === 'top_artists' && (
+            <div className="bg-primary-950 border border-primary-800 rounded-xl p-3 space-y-2.5 animate-fade-in">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] text-primary-300 font-semibold">
+                  <span>
+                    {selectedTopArtists.length} of {top10Artists.length} artists selected
+                  </span>
+                  <span className="text-primary-500 ml-1.5 tabular-nums">
+                    ({filteredRecords.length} {filteredRecords.length === 1 ? 'sleeve' : 'sleeves'})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      setSelectedTopArtists(top10Artists.map((a) => a.name));
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-primary-900 hover:bg-primary-800 border border-primary-700 text-[10px] font-black uppercase tracking-wider text-purple-300 transition-colors"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      setSelectedTopArtists([]);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-primary-900 hover:bg-primary-800 border border-primary-800 text-[10px] font-black uppercase tracking-wider text-primary-400 hover:text-primary-200 transition-colors"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+
+              {top10Artists.length === 0 ? (
+                <p className="text-xs text-primary-500 py-2 text-center">
+                  No artists found in your collection yet.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-60 overflow-y-auto pr-0.5">
+                  {top10Artists.map((artist, idx) => {
+                    const isSelected = selectedArtistSet.has(artist.name);
+                    return (
+                      <button
+                        key={artist.name}
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('selection');
+                          setSelectedTopArtists((prev) =>
+                            prev.includes(artist.name)
+                              ? prev.filter((name) => name !== artist.name)
+                              : [...prev, artist.name]
+                          );
+                        }}
+                        className={`min-h-[42px] w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition-all active:scale-[0.98] ${
+                          isSelected
+                            ? 'bg-primary-600/30 border-purple-400/70 text-white shadow-sm'
+                            : 'bg-primary-900/60 border-primary-800 text-primary-300 hover:border-primary-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 border text-[10px] font-black ${
+                              isSelected
+                                ? 'bg-purple-500 border-purple-300 text-white'
+                                : 'bg-primary-950 border-primary-700 text-primary-500'
+                            }`}
+                          >
+                            {isSelected ? <Check className="w-3 h-3" /> : idx + 1}
+                          </span>
+                          <span className="text-xs font-bold truncate">{artist.name}</span>
+                        </div>
+                        <span
+                          className={`text-[10px] font-black tabular-nums px-1.5 py-0.5 rounded-md flex-shrink-0 ${
+                            isSelected
+                              ? 'bg-purple-500/30 text-purple-200'
+                              : 'bg-primary-950 text-primary-500'
+                          }`}
+                        >
+                          {artist.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {top10Artists.length > 0 && selectedTopArtists.length === 0 && (
+                <p className="text-[11px] text-amber-300 font-semibold">
+                  Tap one or more artists above to include their sleeves in your collage.
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="space-y-1.5">
@@ -919,7 +1082,7 @@ export const CollageView: React.FC<CollageViewProps> = ({ collection }) => {
       <button
         type="button"
         onClick={handleDownloadJpg}
-        disabled={isExporting || collection.length === 0}
+        disabled={isExporting || safeCollection.length === 0 || (sourceFilter === 'top_artists' && selectedTopArtists.length === 0)}
         className="w-full min-h-[48px] bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-white font-black py-4 px-5 rounded-2xl transition-all shadow-xl shadow-primary-900/30 active:scale-[0.98] flex items-center justify-center gap-2.5 text-sm tracking-wide"
       >
         <Download className="w-4 h-4" />

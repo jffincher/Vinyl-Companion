@@ -30,7 +30,12 @@ export interface MixTrack {
   trackTitle: string;
   trackPosition?: string;
   trackDuration?: string;
+  trackVerified?: boolean;
+  flowNote?: string;
 }
+
+export type PlaylistMode = 'ALBUM_MIX' | 'TRACK_MIX';
+export type MixerSubMode = 'PLAYLIST' | 'DJ_SET';
 
 export interface Playlist {
   id: string;
@@ -39,6 +44,16 @@ export interface Playlist {
   tracks: MixTrack[];
   createdAt: string;
   estimatedTotalTime?: number;
+  mode?: PlaylistMode;
+  subMode?: MixerSubMode;
+  formatFilter?: 'ALL' | '7_INCH' | '12_INCH';
+  genre?: string;
+  mood?: string;
+  trackCount?: number;
+  setMinutes?: number;
+  similarity?: number;
+  verifiedTotalSeconds?: number;
+  timedTrackCount?: number;
 }
 
 export interface UserStats {
