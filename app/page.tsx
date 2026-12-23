@@ -26,7 +26,8 @@ import {
   ExternalLink,
   LayoutGrid,
   ShieldCheck,
-  ScanBarcode
+  ScanBarcode,
+  Globe
 } from 'lucide-react';
 import { ViewState, RecordItem } from '../types';
 import { MOCK_COLLECTION } from '../constants';
@@ -38,6 +39,17 @@ import {
   saveCachedLivePrices,
   PriceSuggestions,
 } from '../services/discogsService';
+import {
+  is7InchAllVariations,
+  is12InchSingle,
+  isSoundtrackRecord,
+  isCompilationRecord,
+} from '../services/formatUtils';
+import {
+  mergeCountriesIntoCollection,
+  getCountryForRecord,
+  loadCountryCache,
+} from '../lib/countryCache';
 import { triggerHaptic } from '../services/haptics';
 import {
   safeGetStorageItem,
@@ -47,6 +59,7 @@ import {
 import { RecordCard } from '../components/RecordCard';
 import { TokenInput } from '../components/TokenInput';
 import { TabErrorBoundary } from '../components/TabErrorBoundary';
+import { CountryFilterModal, UNKNOWN_COUNTRY_FILTER } from '../components/CountryFilterModal';
 import { downloadCsvFile } from '../lib/safeDownload';
 import { PWAInstallButton, OfflineIndicator } from '../components/PWAInstallPrompt';
 
@@ -147,6 +160,8 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedRecord, setSelectedRecord] = useState<RecordItem | null>(null);
   const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
+  const [selectedCountry, setSelectedCountry] = useState<string>('ALL');
+  const [showCountryModal, setShowCountryModal] = useState(false);
   const [inputUsername, setInputUsername] = useState('');
   const [inputToken, setInputToken] = useState('');
   const [showConnectModal, setShowConnectModal] = useState(false);
@@ -221,8 +236,9 @@ export default function App() {
         setSyncMessage(msg);
       }, baseCollection);
 
-      setCollection(updatedData);
-      safeSetStorageItem('vinyl_collection_cache', JSON.stringify(updatedData));
+      const enrichedData = mergeCountriesIntoCollection(updatedData);
+      setCollection(enrichedData);
+      safeSetStorageItem('vinyl_collection_cache', JSON.stringify(enrichedData));
       
       if (updatedData.length === 0) {
           setSyncMessage("Discogs library empty.");
@@ -299,7 +315,8 @@ export default function App() {
     } catch {
       // Ignore invalid local cache and fall back to sample collection
     }
-    setCollection(initialCollection);
+    const enrichedInitial = mergeCountriesIntoCollection(initialCollection);
+    setCollection(enrichedInitial);
 
     const savedUser = safeGetStorageItem('discogs_username');
     const savedToken = safeGetStorageItem('discogs_token');
@@ -532,7 +549,31 @@ export default function App() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, selectedFormat, sortKey, sortOrder, collection.length]);
+  }, [searchTerm, selectedFormat, selectedCountry, showDuplicatesOnly, sortKey, sortOrder, collection.length]);
+
+  const handleCountriesUpdated = useCallback((updates: Record<number, string>) => {
+    if (!updates || Object.keys(updates).length === 0) return;
+    setCollection(prev => {
+      let changed = false;
+      const next = prev.map(item => {
+        const rid = Number(item.releaseId || item.id);
+        const country = updates[rid];
+        if (country && item.country !== country) {
+          changed = true;
+          return { ...item, country };
+        }
+        return item;
+      });
+      if (changed && next.length <= 1500) {
+        safeSetStorageItem('vinyl_collection_cache', JSON.stringify(next));
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const handleCountryResolved = useCallback((releaseId: number, country: string) => {
+    handleCountriesUpdated({ [releaseId]: country });
+  }, [handleCountriesUpdated]);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -599,6 +640,10 @@ export default function App() {
 
   const formatStats = useMemo(() => {
     let pictureDiscs = 0;
+    let sevenInch = 0;
+    let twelveInch = 0;
+    let soundtracks = 0;
+    let compilations = 0;
     let vinyl = 0;
     let cassette = 0;
     let cd = 0;
@@ -609,6 +654,10 @@ export default function App() {
       const rawFmt = typeof item.format === 'string' ? item.format : '';
       const fmt = rawFmt.toLowerCase();
       if (fmt.includes('picture disc')) pictureDiscs++;
+      if (is7InchAllVariations(rawFmt)) sevenInch++;
+      if (is12InchSingle(rawFmt)) twelveInch++;
+      if (isSoundtrackRecord(item)) soundtracks++;
+      if (isCompilationRecord(item)) compilations++;
       if (fmt.includes('vinyl') || fmt.includes('lp') || fmt.includes('12"') || fmt.includes('7"')) vinyl++;
       if (fmt.includes('cassette')) cassette++;
       if (fmt.includes('cd') || fmt.includes('compact disc')) cd++;
@@ -623,6 +672,10 @@ export default function App() {
 
     return {
       pictureDiscs,
+      sevenInch,
+      twelveInch,
+      soundtracks,
+      compilations,
       vinyl,
       cassette,
       cd,
@@ -645,12 +698,20 @@ export default function App() {
       );
     }
 
-    // 2. Format filter
+    // 2. Format / category filter
     if (selectedFormat !== 'all') {
       if (selectedFormat === 'picture_disc') {
         filtered = filtered.filter(item => 
           typeof item.format === 'string' && item.format.toLowerCase().includes('picture disc')
         );
+      } else if (selectedFormat === '7_inch') {
+        filtered = filtered.filter(item => is7InchAllVariations(item.format || ''));
+      } else if (selectedFormat === '12_inch') {
+        filtered = filtered.filter(item => is12InchSingle(item.format || ''));
+      } else if (selectedFormat === 'soundtracks') {
+        filtered = filtered.filter(item => isSoundtrackRecord(item));
+      } else if (selectedFormat === 'compilations') {
+        filtered = filtered.filter(item => isCompilationRecord(item));
       } else if (selectedFormat === 'vinyl') {
         filtered = filtered.filter(item => {
           const fmt = (typeof item.format === 'string' ? item.format : '').toLowerCase();
@@ -672,7 +733,19 @@ export default function App() {
       }
     }
 
-    // 3. Duplicates filter
+    // 3. Country of issue filter
+    if (selectedCountry !== 'ALL') {
+      const countryCache = loadCountryCache();
+      filtered = filtered.filter(item => {
+        const c = getCountryForRecord(item, countryCache);
+        if (selectedCountry === UNKNOWN_COUNTRY_FILTER) {
+          return !c;
+        }
+        return c === selectedCountry;
+      });
+    }
+
+    // 4. Duplicates filter
     if (showDuplicatesOnly) {
       const counts = new Map<string, number>();
       collection.forEach(item => {
@@ -688,7 +761,7 @@ export default function App() {
     }
 
     return filtered;
-  }, [collection, searchTerm, selectedFormat, showDuplicatesOnly]);
+  }, [collection, searchTerm, selectedFormat, selectedCountry, showDuplicatesOnly]);
 
   const sortedCollection = useMemo(() => {
     return [...filteredCollection].sort((a, b) => {
@@ -924,40 +997,101 @@ export default function App() {
                     </button>
                 </div>
 
-                {/* Quick Format Filter Pills */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                {/* Quick Format Filter Pills (two rows) */}
+                <div className="space-y-1.5 pb-0.5">
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                        <button
+                            onClick={() => {
+                                triggerHaptic('selection');
+                                setSelectedFormat('all');
+                            }}
+                            className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all flex-shrink-0 ${
+                                selectedFormat === 'all'
+                                    ? 'bg-primary-800 border-primary-600 text-white shadow-sm'
+                                    : 'bg-primary-900/60 border-primary-800 text-primary-400 hover:text-primary-200'
+                            }`}
+                        >
+                            All ({collection.length})
+                        </button>
+
+                        <button
+                            onClick={() => {
+                                triggerHaptic('selection');
+                                setSelectedFormat(selectedFormat === 'picture_disc' ? 'all' : 'picture_disc');
+                            }}
+                            className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border flex items-center gap-1.5 transition-all flex-shrink-0 ${
+                                selectedFormat === 'picture_disc'
+                                    ? 'bg-gradient-to-r from-purple-900 to-fuchsia-950 border-purple-400 text-purple-100 shadow-lg shadow-purple-950/60 ring-1 ring-purple-400/50'
+                                    : 'bg-primary-900/60 border-primary-800 text-purple-300 hover:border-purple-600/50 hover:bg-purple-950/30'
+                            }`}
+                        >
+                            <Disc3 className={`w-3 h-3 text-purple-400 ${selectedFormat === 'picture_disc' ? 'animate-[spin_4s_linear_infinite]' : ''}`} />
+                            <span>Picture Discs</span>
+                            <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-black ${
+                                selectedFormat === 'picture_disc' ? 'bg-purple-700/60 text-white' : 'bg-primary-800/80 text-purple-400'
+                            }`}>
+                                {formatStats.pictureDiscs}
+                            </span>
+                        </button>
+
+                        <button
+                            onClick={() => {
+                                triggerHaptic('selection');
+                                setSelectedFormat(selectedFormat === '7_inch' ? 'all' : '7_inch');
+                            }}
+                            title='All 7" single variations (singles, picture discs, promos, flexi, EPs, 45 RPM)'
+                            className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all flex-shrink-0 ${
+                                selectedFormat === '7_inch'
+                                    ? 'bg-primary-800 border-primary-600 text-white shadow-sm'
+                                    : 'bg-primary-900/60 border-primary-800 text-primary-400 hover:text-primary-200'
+                            }`}
+                        >
+                            7&quot; Singles ({formatStats.sevenInch})
+                        </button>
+
+                        <button
+                            onClick={() => {
+                                triggerHaptic('selection');
+                                setSelectedFormat(selectedFormat === '12_inch' ? 'all' : '12_inch');
+                            }}
+                            className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all flex-shrink-0 ${
+                                selectedFormat === '12_inch'
+                                    ? 'bg-primary-800 border-primary-600 text-white shadow-sm'
+                                    : 'bg-primary-900/60 border-primary-800 text-primary-400 hover:text-primary-200'
+                            }`}
+                        >
+                            12&quot; Singles ({formatStats.twelveInch})
+                        </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+
                     <button
                         onClick={() => {
                             triggerHaptic('selection');
-                            setSelectedFormat('all');
+                            setSelectedFormat(selectedFormat === 'soundtracks' ? 'all' : 'soundtracks');
                         }}
-                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all ${
-                            selectedFormat === 'all'
+                        className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all flex-shrink-0 ${
+                            selectedFormat === 'soundtracks'
                                 ? 'bg-primary-800 border-primary-600 text-white shadow-sm'
                                 : 'bg-primary-900/60 border-primary-800 text-primary-400 hover:text-primary-200'
                         }`}
                     >
-                        All ({collection.length})
+                        Soundtracks ({formatStats.soundtracks})
                     </button>
 
                     <button
                         onClick={() => {
                             triggerHaptic('selection');
-                            setSelectedFormat(selectedFormat === 'picture_disc' ? 'all' : 'picture_disc');
+                            setSelectedFormat(selectedFormat === 'compilations' ? 'all' : 'compilations');
                         }}
-                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border flex items-center gap-1.5 transition-all ${
-                            selectedFormat === 'picture_disc'
-                                ? 'bg-gradient-to-r from-purple-900 to-fuchsia-950 border-purple-400 text-purple-100 shadow-lg shadow-purple-950/60 ring-1 ring-purple-400/50'
-                                : 'bg-primary-900/60 border-primary-800 text-purple-300 hover:border-purple-600/50 hover:bg-purple-950/30'
+                        className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all flex-shrink-0 ${
+                            selectedFormat === 'compilations'
+                                ? 'bg-primary-800 border-primary-600 text-white shadow-sm'
+                                : 'bg-primary-900/60 border-primary-800 text-primary-400 hover:text-primary-200'
                         }`}
                     >
-                        <Disc3 className={`w-3 h-3 text-purple-400 ${selectedFormat === 'picture_disc' ? 'animate-[spin_4s_linear_infinite]' : ''}`} />
-                        <span>Picture Discs</span>
-                        <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-black ${
-                            selectedFormat === 'picture_disc' ? 'bg-purple-700/60 text-white' : 'bg-primary-800/80 text-purple-400'
-                        }`}>
-                            {formatStats.pictureDiscs}
-                        </span>
+                        Compilations ({formatStats.compilations})
                     </button>
 
                     <button
@@ -965,7 +1099,7 @@ export default function App() {
                             triggerHaptic('selection');
                             setSelectedFormat(selectedFormat === 'vinyl' ? 'all' : 'vinyl');
                         }}
-                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all ${
+                        className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all flex-shrink-0 ${
                             selectedFormat === 'vinyl'
                                 ? 'bg-primary-800 border-primary-600 text-white shadow-sm'
                                 : 'bg-primary-900/60 border-primary-800 text-primary-400 hover:text-primary-200'
@@ -980,7 +1114,7 @@ export default function App() {
                                 triggerHaptic('selection');
                                 setSelectedFormat(selectedFormat === 'cassette' ? 'all' : 'cassette');
                             }}
-                            className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all ${
+                            className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all flex-shrink-0 ${
                                 selectedFormat === 'cassette'
                                     ? 'bg-primary-800 border-primary-600 text-white shadow-sm'
                                     : 'bg-primary-900/60 border-primary-800 text-primary-400 hover:text-primary-200'
@@ -990,26 +1124,27 @@ export default function App() {
                         </button>
                     )}
 
-                    {formatStats.cd > 0 && (
-                        <button
-                            onClick={() => {
-                                triggerHaptic('selection');
-                                setSelectedFormat(selectedFormat === 'cd' ? 'all' : 'cd');
-                            }}
-                            className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all ${
-                                selectedFormat === 'cd'
-                                    ? 'bg-primary-800 border-primary-600 text-white shadow-sm'
-                                    : 'bg-primary-900/60 border-primary-800 text-primary-400 hover:text-primary-200'
-                            }`}
-                        >
-                            CD ({formatStats.cd})
-                        </button>
-                    )}
+                        {formatStats.cd > 0 && (
+                            <button
+                                onClick={() => {
+                                    triggerHaptic('selection');
+                                    setSelectedFormat(selectedFormat === 'cd' ? 'all' : 'cd');
+                                }}
+                                className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap border transition-all flex-shrink-0 ${
+                                    selectedFormat === 'cd'
+                                        ? 'bg-primary-800 border-primary-600 text-white shadow-sm'
+                                        : 'bg-primary-900/60 border-primary-800 text-primary-400 hover:text-primary-200'
+                                }`}
+                            >
+                                CD ({formatStats.cd})
+                            </button>
+                        )}
+                    </div>
                 </div>
 
-                {/* Sub-toolbar: Format Dropdown Selector, Duplicates, and Results count */}
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                {/* Sub-toolbar: Format Dropdown Selector, Duplicates, Country of Issue, and Results count */}
+                <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap sm:flex-nowrap">
+                    <div className="flex items-center gap-1.5 flex-1 min-w-0 flex-wrap">
                         {/* Format Dropdown Selector */}
                         <div className="relative flex items-center">
                             <select
@@ -1022,6 +1157,10 @@ export default function App() {
                             >
                                 <option value="all">All Formats ({collection.length})</option>
                                 <option value="picture_disc">📀 Picture Discs ({formatStats.pictureDiscs})</option>
+                                <option value="7_inch">7&quot; Singles - All ({formatStats.sevenInch})</option>
+                                <option value="12_inch">12&quot; Singles ({formatStats.twelveInch})</option>
+                                <option value="soundtracks">Soundtracks ({formatStats.soundtracks})</option>
+                                <option value="compilations">Compilations ({formatStats.compilations})</option>
                                 <option value="vinyl">Vinyl / LP ({formatStats.vinyl})</option>
                                 <option value="cassette">Cassette ({formatStats.cassette})</option>
                                 <option value="cd">CD ({formatStats.cd})</option>
@@ -1046,10 +1185,34 @@ export default function App() {
                                 triggerHaptic('selection');
                                 setShowDuplicatesOnly(!showDuplicatesOnly);
                             }}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all ${showDuplicatesOnly ? 'bg-amber-500/20 border-amber-500/50 text-amber-400' : 'bg-primary-900 border-primary-800 text-primary-500'}`}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all whitespace-nowrap ${showDuplicatesOnly ? 'bg-amber-500/20 border-amber-500/50 text-amber-400' : 'bg-primary-900 border-primary-800 text-primary-500 hover:text-primary-300'}`}
                         >
                             <Copy className="h-3 w-3" />
-                            {showDuplicatesOnly ? 'Duplicates' : 'Duplicates'}
+                            <span>Duplicates</span>
+                        </button>
+
+                        {/* Country of Issue button (to the right of Duplicates) */}
+                        <button
+                            type="button"
+                            onClick={() => {
+                                triggerHaptic('selection');
+                                setShowCountryModal(true);
+                            }}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all whitespace-nowrap ${
+                                selectedCountry !== 'ALL'
+                                    ? 'bg-purple-600/25 border-purple-400/60 text-purple-200 shadow-sm'
+                                    : 'bg-primary-900 border-primary-800 text-primary-500 hover:text-primary-300'
+                            }`}
+                            aria-label="Filter by country of issue"
+                        >
+                            <Globe className="h-3 w-3" />
+                            <span className="max-w-[100px] truncate">
+                                {selectedCountry === 'ALL'
+                                    ? 'Country'
+                                    : selectedCountry === UNKNOWN_COUNTRY_FILTER
+                                    ? 'Unknown Country'
+                                    : selectedCountry}
+                            </span>
                         </button>
 
                         {showDuplicatesOnly && (
@@ -1063,7 +1226,7 @@ export default function App() {
                         )}
                     </div>
 
-                    <div className="flex items-center gap-2 flex-shrink-0">
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
                         {selectedFormat !== 'all' && (
                             <button
                                 onClick={() => {
@@ -1072,7 +1235,33 @@ export default function App() {
                                 }}
                                 className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-primary-400 bg-primary-900/60 hover:bg-primary-800 border border-primary-700/60 px-2 py-1 rounded-lg transition-colors"
                             >
-                                <span>{selectedFormat === 'picture_disc' ? 'Picture Discs' : selectedFormat}</span>
+                                <span>
+                                    {selectedFormat === 'picture_disc'
+                                        ? 'Picture Discs'
+                                        : selectedFormat === '7_inch'
+                                        ? '7" Singles'
+                                        : selectedFormat === '12_inch'
+                                        ? '12" Singles'
+                                        : selectedFormat === 'soundtracks'
+                                        ? 'Soundtracks'
+                                        : selectedFormat === 'compilations'
+                                        ? 'Compilations'
+                                        : selectedFormat}
+                                </span>
+                                <X className="h-2.5 w-2.5" />
+                            </button>
+                        )}
+                        {selectedCountry !== 'ALL' && (
+                            <button
+                                onClick={() => {
+                                    triggerHaptic('light');
+                                    setSelectedCountry('ALL');
+                                }}
+                                className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-purple-300 bg-purple-950/60 hover:bg-purple-900/60 border border-purple-500/40 px-2 py-1 rounded-lg transition-colors"
+                            >
+                                <span className="max-w-[80px] truncate">
+                                    {selectedCountry === UNKNOWN_COUNTRY_FILTER ? 'Unknown' : selectedCountry}
+                                </span>
                                 <X className="h-2.5 w-2.5" />
                             </button>
                         )}
@@ -1133,7 +1322,10 @@ export default function App() {
                     </button>
                 </div>
              )}
-             <div className="flex gap-2 overflow-x-auto pb-2 pt-1 no-scrollbar">
+             <div className="flex items-center gap-2 overflow-x-auto pb-2 pt-1 no-scrollbar">
+                <span className="text-[10px] font-black uppercase tracking-widest text-primary-500 whitespace-nowrap flex-shrink-0">
+                    Sort
+                </span>
                 {(['addedDate', 'title', 'artist', 'year'] as SortKey[]).map((key) => (
                     <button key={key} onClick={() => handleSortChange(key)} className={`px-4 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-all ${sortKey === key ? 'bg-primary-900/20 border-primary-500/50 text-primary-300' : 'bg-primary-900 border-primary-800 text-primary-500 hover:text-primary-300'}`}>
                         {key === 'addedDate' ? 'Newest' : key.charAt(0).toUpperCase() + key.slice(1)}
@@ -1161,6 +1353,7 @@ export default function App() {
                       triggerHaptic('light');
                       setSearchTerm('');
                       setSelectedFormat('all');
+                      setSelectedCountry('ALL');
                       setShowDuplicatesOnly(false);
                     }}
                     className="px-4 py-2 bg-primary-800 hover:bg-primary-700 text-primary-200 text-xs font-bold rounded-xl border border-primary-600/40 transition-colors"
@@ -1676,9 +1869,22 @@ export default function App() {
         />
       )}
 
+      {showCountryModal && (
+        <CountryFilterModal
+          collection={collection}
+          selectedCountry={selectedCountry}
+          apiToken={apiToken}
+          isDemo={username === 'Demo Collector'}
+          onSelectCountry={setSelectedCountry}
+          onCountriesUpdated={handleCountriesUpdated}
+          onClose={() => setShowCountryModal(false)}
+        />
+      )}
+
       {selectedRecord && (
         <RecordDetailModal 
           record={selectedRecord} 
+          onCountryResolved={handleCountryResolved}
           onClose={() => {
             triggerHaptic('light');
             setSelectedRecord(null);

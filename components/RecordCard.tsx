@@ -94,6 +94,11 @@ export const RecordCard: React.FC<RecordCardProps> = ({ record, onClick, trackTi
                 {record.format}
               </span>
             )}
+            {record.country && (
+              <span className="text-[9px] font-black uppercase tracking-widest bg-purple-950/40 text-purple-300 border border-purple-500/30 px-1.5 py-0.5 rounded-lg flex-shrink-0 truncate max-w-[78px]">
+                {record.country}
+              </span>
+            )}
         </div>
       </div>
     </div>

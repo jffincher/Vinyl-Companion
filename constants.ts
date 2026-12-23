@@ -10,6 +10,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Jazz"],
     styles: ["Modal"],
     format: "Vinyl, LP, Album",
+    country: "US",
     coverImage: "https://picsum.photos/300/300?random=1",
     addedDate: "2023-01-15"
   },
@@ -22,6 +23,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Rock", "Pop"],
     styles: ["Pop Rock"],
     format: "Vinyl, LP, Album",
+    country: "UK",
     coverImage: "https://picsum.photos/300/300?random=2",
     addedDate: "2023-02-10"
   },
@@ -34,6 +36,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Electronic"],
     styles: ["House", "Disco"],
     format: "Vinyl, 2xLP, Album, Picture Disc",
+    country: "France",
     coverImage: "https://picsum.photos/300/300?random=3",
     addedDate: "2023-03-05"
   },
@@ -46,6 +49,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Rock"],
     styles: ["Prog Rock", "Psychedelic Rock"],
     format: "Vinyl, LP, Album, Picture Disc",
+    country: "UK",
     coverImage: "https://picsum.photos/300/300?random=4",
     addedDate: "2023-01-20"
   },
@@ -58,6 +62,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Electronic"],
     styles: ["Ambient", "Techno"],
     format: "Cassette, Album",
+    country: "UK",
     coverImage: "https://picsum.photos/300/300?random=5",
     addedDate: "2023-06-12"
   },
@@ -70,6 +75,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Hip Hop"],
     styles: ["Conscious"],
     format: "Vinyl, 2xLP, Album",
+    country: "US",
     coverImage: "https://picsum.photos/300/300?random=6",
     addedDate: "2023-08-01"
   },
@@ -82,6 +88,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Rock"],
     styles: ["Heavy Metal"],
     format: "Vinyl, LP, Album, Picture Disc",
+    country: "UK",
     coverImage: "https://picsum.photos/300/300?random=7",
     addedDate: "2022-12-25"
   },
@@ -94,6 +101,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Electronic"],
     styles: ["Trip Hop"],
     format: "CD, Album",
+    country: "UK",
     coverImage: "https://picsum.photos/300/300?random=8",
     addedDate: "2023-04-15"
   },
@@ -106,6 +114,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Jazz"],
     styles: ["Hard Bop", "Free Jazz"],
     format: "Vinyl, LP, Album",
+    country: "US",
     coverImage: "https://picsum.photos/300/300?random=9",
     addedDate: "2023-02-01"
   },
@@ -118,6 +127,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Funk / Soul", "Pop"],
     styles: ["Disco", "Synth-pop"],
     format: "Vinyl, LP, Album, Picture Disc",
+    country: "Germany",
     coverImage: "https://picsum.photos/300/300?random=10",
     addedDate: "2023-03-10"
   },
@@ -130,6 +140,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Rock"],
     styles: ["Post-Punk"],
     format: "Vinyl, LP, Album",
+    country: "UK",
     coverImage: "https://picsum.photos/300/300?random=11",
     addedDate: "2023-09-20"
   },
@@ -142,6 +153,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Hip Hop"],
     styles: ["Hardcore Hip Hop"],
     format: "Cassette, Album",
+    country: "US",
     coverImage: "https://picsum.photos/300/300?random=12",
     addedDate: "2023-07-04"
   },
@@ -154,6 +166,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Folk"],
     styles: ["Folk Rock"],
     format: "Vinyl, LP, Album",
+    country: "Canada",
     coverImage: "https://picsum.photos/300/300?random=13",
     addedDate: "2023-05-15"
   },
@@ -166,6 +179,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Electronic", "Hip Hop", "Rock"],
     styles: ["Trip Hop", "Alternative Rock"],
     format: "Vinyl, 2xLP, Album, Picture Disc",
+    country: "Europe",
     coverImage: "https://picsum.photos/300/300?random=14",
     addedDate: "2023-10-01"
   },
@@ -178,6 +192,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Jazz", "Funk"],
     styles: ["Jazz-Funk"],
     format: "Vinyl, LP, Album",
+    country: "Japan",
     coverImage: "https://picsum.photos/300/300?random=15",
     addedDate: "2023-02-15"
   },
@@ -190,6 +205,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Funk / Soul", "Pop"],
     styles: ["Funk", "Synth-pop"],
     format: "Vinyl, 7\", 45 RPM, Single",
+    country: "US",
     coverImage: "https://picsum.photos/300/300?random=16",
     addedDate: "2023-11-05"
   },
@@ -202,6 +218,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Rock"],
     styles: ["Punk", "New Wave"],
     format: "Vinyl, 7\", 45 RPM, Single",
+    country: "UK",
     coverImage: "https://picsum.photos/300/300?random=17",
     addedDate: "2023-11-12"
   },
@@ -214,6 +231,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Electronic"],
     styles: ["Synth-pop", "New Order"],
     format: "Vinyl, 12\", 45 RPM, Maxi-Single",
+    country: "UK",
     coverImage: "https://picsum.photos/300/300?random=18",
     addedDate: "2023-11-18"
   },
@@ -226,6 +244,7 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Electronic", "Funk / Soul"],
     styles: ["Disco"],
     format: "Vinyl, 12\", 45 RPM, Single",
+    country: "Germany",
     coverImage: "https://picsum.photos/300/300?random=19",
     addedDate: "2023-11-20"
   },
@@ -237,7 +256,8 @@ export const MOCK_COLLECTION: RecordItem[] = [
     year: 1972,
     genre: ["Funk / Soul"],
     styles: ["Soul", "Funk"],
-    format: "Vinyl, 7\", 45 RPM, Single",
+    format: "Vinyl, 7\", 45 RPM, Single, Promo",
+    country: "US",
     coverImage: "https://picsum.photos/300/300?random=20",
     addedDate: "2023-11-25"
   },
@@ -250,7 +270,47 @@ export const MOCK_COLLECTION: RecordItem[] = [
     genre: ["Electronic"],
     styles: ["Trip Hop"],
     format: "Vinyl, 12\", EP",
+    country: "UK",
     coverImage: "https://picsum.photos/300/300?random=21",
     addedDate: "2023-12-01"
+  },
+  {
+    id: 22,
+    releaseId: 22,
+    title: "Blade Runner (Original Score)",
+    artist: "Vangelis",
+    year: 1982,
+    genre: ["Electronic", "Stage & Screen"],
+    styles: ["Soundtrack", "Score"],
+    format: "Vinyl, LP, Album",
+    country: "Germany",
+    coverImage: "https://picsum.photos/300/300?random=22",
+    addedDate: "2023-12-05"
+  },
+  {
+    id: 23,
+    releaseId: 23,
+    title: "Pulp Fiction (Music From The Motion Picture)",
+    artist: "Various",
+    year: 1994,
+    genre: ["Rock", "Stage & Screen"],
+    styles: ["Soundtrack"],
+    format: "Vinyl, LP, Compilation",
+    country: "US",
+    coverImage: "https://picsum.photos/300/300?random=23",
+    addedDate: "2023-12-10"
+  },
+  {
+    id: 24,
+    releaseId: 24,
+    title: "Blue Jean (Picture Disc)",
+    artist: "David Bowie",
+    year: 1984,
+    genre: ["Rock", "Pop"],
+    styles: ["Pop Rock"],
+    format: "Vinyl, 7\", 45 RPM, Single, Picture Disc",
+    country: "UK",
+    coverImage: "https://picsum.photos/300/300?random=24",
+    addedDate: "2023-12-15"
   }
 ];

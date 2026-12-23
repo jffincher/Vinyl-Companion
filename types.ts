@@ -9,6 +9,7 @@ export interface RecordItem {
   format: string; // e.g., "LP", "7-inch", "Cassette"
   coverImage: string;
   addedDate: string;
+  country?: string;
   totalDurationSeconds?: number;
   tracklist?: Track[];
 }
@@ -23,6 +24,7 @@ export interface ReleaseDetails {
   labels: string[];
   tracklist: Track[];
   notes?: string;
+  country?: string;
 }
 
 export interface MixTrack {

@@ -141,7 +141,10 @@ export const fetchDiscogsCollection = async (
                 : [],
               format: format,
               coverImage,
-              addedDate: typeof item.date_added === 'string' ? item.date_added : ''
+              addedDate: typeof item.date_added === 'string' ? item.date_added : '',
+              ...(typeof info.country === 'string' && info.country.trim()
+                ? { country: info.country.trim() }
+                : {}),
             };
           }).filter((item: any): item is RecordItem => item !== null);
 
@@ -510,6 +513,7 @@ export interface ReleaseDetailsMetaResult {
     labels: string[];
     tracklist: { position: string; title: string; duration: string }[];
     notes?: string;
+    country?: string;
   } | null;
   rateRemaining: number | null;
   retryAfterMs?: number;
@@ -595,6 +599,7 @@ export const fetchReleaseDetailsWithMeta = async (
           labels: Array.from(new Set(rawLabels)),
           tracklist,
           notes: typeof data?.notes === 'string' ? data.notes : undefined,
+          country: typeof data?.country === 'string' && data.country.trim() ? data.country.trim() : undefined,
         },
         rateRemaining: lastRemaining,
         status: response.status,

@@ -6,10 +6,12 @@ import { generateAlbumTrivia } from '../services/geminiService';
 import { fetchReleaseDetails } from '../services/discogsService';
 import { triggerHaptic } from '../services/haptics';
 import { safeGetStorageItem } from '../lib/safeStorage';
+import { setCachedCountry } from '../lib/countryCache';
 
 interface RecordDetailModalProps {
   record: RecordItem;
   onClose: () => void;
+  onCountryResolved?: (releaseId: number, country: string) => void;
 }
 
 const SpotifyIcon = ({ className }: { className?: string }) => (
@@ -24,7 +26,7 @@ const YouTubeIcon = ({ className }: { className?: string }) => (
   </svg>
 );
 
-export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({ record, onClose }) => {
+export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({ record, onClose, onCountryResolved }) => {
   const [trivia, setTrivia] = useState<string>('');
   const [details, setDetails] = useState<ReleaseDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -77,8 +79,13 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({ record, on
 
     const token = safeGetStorageItem('discogs_token') || undefined;
 
-    fetchReleaseDetails(record.releaseId || record.id, token)
+    const targetReleaseId = record.releaseId || record.id;
+    fetchReleaseDetails(targetReleaseId, token)
       .then(releaseData => {
+        if (releaseData?.country) {
+          setCachedCountry(targetReleaseId, releaseData.country);
+          onCountryResolved?.(targetReleaseId, releaseData.country);
+        }
         if (mounted) {
           setDetails(releaseData);
           setDetailsLoading(false);
@@ -93,7 +100,7 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({ record, on
     return () => {
       mounted = false;
     };
-  }, [record.id, record.releaseId]);
+  }, [record.id, record.releaseId, onCountryResolved]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in">
@@ -209,6 +216,11 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({ record, on
                     {details?.labels && details.labels.length > 0 && (
                         <span className="px-4 py-1.5 bg-primary-900/40 text-primary-400 border border-primary-700 rounded-xl text-[10px] font-black uppercase tracking-widest">
                             {details.labels[0]}
+                        </span>
+                    )}
+                    {(details?.country || record.country) && (
+                        <span className="px-4 py-1.5 bg-purple-950/50 text-purple-300 border border-purple-500/40 rounded-xl text-[10px] font-black uppercase tracking-widest">
+                            {details?.country || record.country}
                         </span>
                     )}
                 </div>
