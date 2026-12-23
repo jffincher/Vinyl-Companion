@@ -27,7 +27,9 @@ import {
   LayoutGrid,
   ShieldCheck,
   ScanBarcode,
-  Globe
+  Globe,
+  Loader2,
+  Square
 } from 'lucide-react';
 import { ViewState, RecordItem } from '../types';
 import { MOCK_COLLECTION } from '../constants';
@@ -49,6 +51,7 @@ import {
   mergeCountriesIntoCollection,
   getCountryForRecord,
   loadCountryCache,
+  fetchMissingCountriesProgressively,
 } from '../lib/countryCache';
 import { triggerHaptic } from '../services/haptics';
 import {
@@ -185,6 +188,17 @@ export default function App() {
   const valueScanAbortRef = useRef<AbortController | null>(null);
   const valueScanRunningRef = useRef<boolean>(false);
   const livePricesRef = useRef<Record<number, PriceSuggestions>>(livePrices);
+
+  // Persistent background country lookup state (keeps running when modal closes or switching tabs)
+  const [isScanningCountries, setIsScanningCountries] = useState(false);
+  const [countryScanProgress, setCountryScanProgress] = useState<{
+    done: number;
+    total: number;
+    fetched: number;
+  }>({ done: 0, total: 0, fetched: 0 });
+  const [countryScanStatus, setCountryScanStatus] = useState('');
+  const countryScanAbortRef = useRef<AbortController | null>(null);
+  const countryScanRunningRef = useRef<boolean>(false);
 
   useEffect(() => {
     livePricesRef.current = livePrices;
@@ -544,6 +558,8 @@ export default function App() {
     return () => {
       valueScanAbortRef.current?.abort();
       valueScanRunningRef.current = false;
+      countryScanAbortRef.current?.abort();
+      countryScanRunningRef.current = false;
     };
   }, []);
 
@@ -575,6 +591,58 @@ export default function App() {
     handleCountriesUpdated({ [releaseId]: country });
   }, [handleCountriesUpdated]);
 
+  const startBackgroundCountryScan = useCallback(async (releaseIds: number[]) => {
+    if (countryScanRunningRef.current || !releaseIds.length) return;
+    const controller = new AbortController();
+    countryScanAbortRef.current = controller;
+    countryScanRunningRef.current = true;
+    setIsScanningCountries(true);
+    setCountryScanStatus('');
+    setCountryScanProgress({ done: 0, total: releaseIds.length, fetched: 0 });
+
+    try {
+      const result = await fetchMissingCountriesProgressively({
+        releaseIds,
+        token: apiToken || undefined,
+        signal: controller.signal,
+        onBatch: (batchUpdates, done, total, fetched) => {
+          setCountryScanProgress({ done, total, fetched });
+          if (Object.keys(batchUpdates).length > 0) {
+            handleCountriesUpdated(batchUpdates);
+          }
+        },
+      });
+
+      if (result.rateLimited) {
+        const msg = `Discogs rate limit reached. Saved ${result.fetched} new ${result.fetched === 1 ? 'country' : 'countries'} — wait a moment and tap Load again to continue.`;
+        setCountryScanStatus(msg);
+        showToast(msg, 'info');
+      } else if (result.stoppedEarly) {
+        const msg = `Country scan paused. Saved ${result.fetched} new ${result.fetched === 1 ? 'country' : 'countries'} to your device cache.`;
+        setCountryScanStatus(msg);
+        showToast(msg, 'info');
+      } else if (result.fetched > 0) {
+        const msg = `Loaded countries for ${result.fetched} ${result.fetched === 1 ? 'release' : 'releases'} from Discogs.`;
+        setCountryScanStatus(msg);
+        showToast(msg, 'success');
+      } else {
+        setCountryScanStatus('Checked missing releases — no additional country details were listed on Discogs.');
+      }
+    } catch {
+      setCountryScanStatus('Could not finish loading countries from Discogs. Progress so far is saved.');
+    } finally {
+      if (countryScanAbortRef.current === controller) {
+        countryScanAbortRef.current = null;
+        countryScanRunningRef.current = false;
+        setIsScanningCountries(false);
+      }
+    }
+  }, [apiToken, handleCountriesUpdated]);
+
+  const stopBackgroundCountryScan = useCallback(() => {
+    countryScanAbortRef.current?.abort();
+  }, []);
+
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanUser = inputUsername.trim();
@@ -602,6 +670,10 @@ export default function App() {
     valueScanAbortRef.current?.abort();
     valueScanRunningRef.current = false;
     setIsScanningValues(false);
+    countryScanAbortRef.current?.abort();
+    countryScanRunningRef.current = false;
+    setIsScanningCountries(false);
+    setCountryScanStatus('');
     setRealCollectionValue(null);
     safeRemoveStorageItem('discogs_username');
     safeRemoveStorageItem('discogs_token');
@@ -997,6 +1069,43 @@ export default function App() {
                     </button>
                 </div>
 
+                {/* Selected Format Notification (placed directly below search bar) */}
+                {selectedFormat !== 'all' && (
+                    <div className="flex items-center justify-between gap-2 bg-primary-900/70 border border-primary-700/70 rounded-xl px-3 py-1.5">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-primary-300 truncate">
+                            Showing:{' '}
+                            <span className="text-white">
+                                {selectedFormat === 'picture_disc'
+                                    ? 'Picture Discs'
+                                    : selectedFormat === '7_inch'
+                                    ? '7" Singles'
+                                    : selectedFormat === '12_inch'
+                                    ? '12" Singles'
+                                    : selectedFormat === 'soundtracks'
+                                    ? 'Soundtracks'
+                                    : selectedFormat === 'compilations'
+                                    ? 'Compilations'
+                                    : selectedFormat === 'vinyl'
+                                    ? 'Vinyl / LP'
+                                    : selectedFormat}
+                            </span>{' '}
+                            <span className="text-primary-400">({filteredCollection.length})</span>
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                triggerHaptic('light');
+                                setSelectedFormat('all');
+                            }}
+                            className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-primary-300 hover:text-white bg-primary-800/80 hover:bg-primary-700 border border-primary-600/60 px-2 py-1 rounded-lg transition-colors flex-shrink-0"
+                            aria-label="Clear selected format filter"
+                        >
+                            <span>Clear</span>
+                            <X className="h-2.5 w-2.5" />
+                        </button>
+                    </div>
+                )}
+
                 {/* Quick Format Filter Pills (two rows) */}
                 <div className="space-y-1.5 pb-0.5">
                     <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
@@ -1227,30 +1336,6 @@ export default function App() {
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-shrink-0">
-                        {selectedFormat !== 'all' && (
-                            <button
-                                onClick={() => {
-                                    triggerHaptic('light');
-                                    setSelectedFormat('all');
-                                }}
-                                className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-primary-400 bg-primary-900/60 hover:bg-primary-800 border border-primary-700/60 px-2 py-1 rounded-lg transition-colors"
-                            >
-                                <span>
-                                    {selectedFormat === 'picture_disc'
-                                        ? 'Picture Discs'
-                                        : selectedFormat === '7_inch'
-                                        ? '7" Singles'
-                                        : selectedFormat === '12_inch'
-                                        ? '12" Singles'
-                                        : selectedFormat === 'soundtracks'
-                                        ? 'Soundtracks'
-                                        : selectedFormat === 'compilations'
-                                        ? 'Compilations'
-                                        : selectedFormat}
-                                </span>
-                                <X className="h-2.5 w-2.5" />
-                            </button>
-                        )}
                         {selectedCountry !== 'ALL' && (
                             <button
                                 onClick={() => {
@@ -1270,6 +1355,54 @@ export default function App() {
                         </span>
                     </div>
                 </div>
+
+                {/* Non-blocking background country scan indicator */}
+                {isScanningCountries && (
+                    <div className="flex items-center justify-between gap-2 bg-purple-950/40 border border-purple-500/40 rounded-xl px-3 py-1.5">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                triggerHaptic('light');
+                                setShowCountryModal(true);
+                            }}
+                            className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                        >
+                            <Loader2 className="w-3.5 h-3.5 text-purple-300 animate-spin flex-shrink-0" />
+                            <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-purple-200">
+                                    <span className="truncate">Loading countries in background</span>
+                                    <span className="flex-shrink-0 text-purple-300">
+                                        {countryScanProgress.done}/{countryScanProgress.total}
+                                    </span>
+                                </div>
+                                <div className="w-full h-1 mt-1 rounded-full bg-primary-800/80 overflow-hidden">
+                                    <div
+                                        className="h-full bg-gradient-to-r from-purple-500 to-fuchsia-400 transition-all duration-300"
+                                        style={{
+                                            width: `${
+                                                countryScanProgress.total > 0
+                                                    ? Math.min(100, Math.round((countryScanProgress.done / countryScanProgress.total) * 100))
+                                                    : 0
+                                            }%`,
+                                        }}
+                                    />
+                                </div>
+                            </div>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                triggerHaptic('light');
+                                stopBackgroundCountryScan();
+                            }}
+                            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-950/60 hover:bg-amber-900/60 border border-amber-500/40 text-amber-300 text-[9px] font-black uppercase tracking-wider flex-shrink-0"
+                            aria-label="Stop loading countries"
+                        >
+                            <Square className="w-2.5 h-2.5 fill-current" />
+                            <span>Stop</span>
+                        </button>
+                    </div>
+                )}
             </div>
         )}
         </div>
@@ -1873,10 +2006,14 @@ export default function App() {
         <CountryFilterModal
           collection={collection}
           selectedCountry={selectedCountry}
-          apiToken={apiToken}
+          hasToken={Boolean(apiToken)}
           isDemo={username === 'Demo Collector'}
+          isFetching={isScanningCountries}
+          progress={countryScanProgress}
+          statusMessage={countryScanStatus}
+          onStartFetch={startBackgroundCountryScan}
+          onStopFetch={stopBackgroundCountryScan}
           onSelectCountry={setSelectedCountry}
-          onCountriesUpdated={handleCountriesUpdated}
           onClose={() => setShowCountryModal(false)}
         />
       )}

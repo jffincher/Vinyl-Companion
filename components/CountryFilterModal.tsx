@@ -1,11 +1,10 @@
 'use client';
 
-import React, { useMemo, useState, useRef, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Globe, Search, X, Check, Loader2, RefreshCw, Square } from 'lucide-react';
 import { RecordItem } from '../types';
 import {
   getCollectionCountryCounts,
-  fetchMissingCountriesProgressively,
   loadCountryCache,
 } from '../lib/countryCache';
 import { triggerHaptic } from '../services/haptics';
@@ -15,40 +14,37 @@ export const UNKNOWN_COUNTRY_FILTER = '__UNKNOWN__';
 interface CountryFilterModalProps {
   collection: RecordItem[];
   selectedCountry: string;
-  apiToken?: string;
+  hasToken: boolean;
   isDemo?: boolean;
+  isFetching: boolean;
+  progress: { done: number; total: number; fetched: number };
+  statusMessage: string;
+  onStartFetch: (releaseIds: number[]) => void;
+  onStopFetch: () => void;
   onSelectCountry: (country: string) => void;
-  onCountriesUpdated: (updates: Record<number, string>) => void;
   onClose: () => void;
 }
 
 export const CountryFilterModal: React.FC<CountryFilterModalProps> = ({
   collection,
   selectedCountry,
-  apiToken,
+  hasToken,
   isDemo = false,
+  isFetching,
+  progress,
+  statusMessage,
+  onStartFetch,
+  onStopFetch,
   onSelectCountry,
-  onCountriesUpdated,
   onClose,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [isFetching, setIsFetching] = useState(false);
-  const [progress, setProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
-  const [statusMessage, setStatusMessage] = useState<string>('');
-  const [cacheVersion, setCacheVersion] = useState(0);
-  const abortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
 
   const summary = useMemo(() => {
-    void cacheVersion;
+    void progress.done;
     const cache = loadCountryCache();
     return getCollectionCountryCounts(collection, cache);
-  }, [collection, cacheVersion]);
+  }, [collection, progress.done]);
 
   const filteredCountries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -56,55 +52,15 @@ export const CountryFilterModal: React.FC<CountryFilterModalProps> = ({
     return summary.countries.filter((entry) => entry.country.toLowerCase().includes(q));
   }, [summary.countries, searchQuery]);
 
-  const handleFetchMissing = async () => {
+  const handleFetchMissing = () => {
     if (isFetching || summary.missingReleaseIds.length === 0) return;
     triggerHaptic('medium');
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setIsFetching(true);
-    setStatusMessage('');
-    setProgress({ done: 0, total: summary.missingReleaseIds.length });
-
-    try {
-      const result = await fetchMissingCountriesProgressively({
-        releaseIds: summary.missingReleaseIds,
-        token: apiToken || undefined,
-        signal: controller.signal,
-        onBatch: (batchUpdates, done, total) => {
-          setProgress({ done, total });
-          if (Object.keys(batchUpdates).length > 0) {
-            onCountriesUpdated(batchUpdates);
-          }
-          setCacheVersion((v) => v + 1);
-        },
-      });
-
-      if (result.rateLimited) {
-        setStatusMessage(
-          `Discogs rate limit reached. Saved ${result.fetched} new ${result.fetched === 1 ? 'country' : 'countries'} — wait a moment and tap again to continue.`
-        );
-      } else if (result.stoppedEarly) {
-        setStatusMessage(
-          `Paused. Saved ${result.fetched} new ${result.fetched === 1 ? 'country' : 'countries'} to your device cache.`
-        );
-      } else if (result.fetched > 0) {
-        setStatusMessage(
-          `Updated ${result.fetched} ${result.fetched === 1 ? 'release' : 'releases'} from Discogs.`
-        );
-      } else {
-        setStatusMessage('Checked missing releases — no additional country details were listed on Discogs.');
-      }
-    } catch {
-      setStatusMessage('Could not finish loading countries from Discogs. Progress so far is saved.');
-    } finally {
-      abortRef.current = null;
-      setIsFetching(false);
-    }
+    onStartFetch(summary.missingReleaseIds);
   };
 
   const handleStopFetch = () => {
     triggerHaptic('light');
-    abortRef.current?.abort();
+    onStopFetch();
   };
 
   const handlePick = (value: string) => {
@@ -157,7 +113,7 @@ export const CountryFilterModal: React.FC<CountryFilterModalProps> = ({
         </div>
 
         {/* Discogs country lookup helper (only when missing releases exist and not in Demo mode) */}
-        {!isDemo && summary.missingReleaseIds.length > 0 && (
+        {!isDemo && (summary.missingReleaseIds.length > 0 || isFetching) && (
           <div className="px-5 py-3 bg-primary-950/60 border-b border-primary-800/70 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -165,7 +121,11 @@ export const CountryFilterModal: React.FC<CountryFilterModalProps> = ({
                   {summary.knownCount} of {collection.length} records have country data
                 </p>
                 <p className="text-[10px] text-primary-500 leading-tight mt-0.5">
-                  Discogs stores issue countries on each release page and caches them locally once fetched.
+                  {isFetching
+                    ? 'Runs in the background — you can close this window and keep browsing.'
+                    : hasToken
+                    ? 'Cached locally forever once fetched (4 parallel requests with token).'
+                    : 'Add a Discogs token in Settings for ~2.5× faster country loading.'}
                 </p>
               </div>
               {isFetching ? (
@@ -194,7 +154,7 @@ export const CountryFilterModal: React.FC<CountryFilterModalProps> = ({
                 <div className="flex items-center justify-between text-[10px] font-bold text-purple-300">
                   <span className="flex items-center gap-1.5">
                     <Loader2 className="w-3 h-3 animate-spin" />
-                    Loading countries from Discogs...
+                    Loading countries in background...
                   </span>
                   <span>
                     {progress.done} / {progress.total}

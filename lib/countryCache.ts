@@ -142,7 +142,22 @@ export function getCollectionCountryCounts(
   };
 }
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const pauseWithSignal = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (ms <= 0 || signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 
 export interface FetchCountriesResult {
   fetched: number;
@@ -155,7 +170,7 @@ export async function fetchMissingCountriesProgressively(params: {
   releaseIds: number[];
   token?: string;
   signal?: AbortSignal;
-  onBatch?: (updates: Record<number, string>, done: number, total: number) => void;
+  onBatch?: (updates: Record<number, string>, done: number, total: number, fetched: number) => void;
 }): Promise<FetchCountriesResult> {
   const { releaseIds, token, signal, onBatch } = params;
   const cache = { ...loadCountryCache() };
@@ -166,73 +181,113 @@ export async function fetchMissingCountriesProgressively(params: {
     return { fetched: 0, updated: {}, stoppedEarly: false, rateLimited: false };
   }
 
-  const BATCH_SIZE = 2;
+  const concurrency = token ? 4 : 2;
   const updated: Record<number, string> = {};
+  let pendingUpdates: Record<number, string> = {};
+  let pendingSinceFlush = 0;
+  let lastFlushTime = Date.now();
+
+  let nextIndex = 0;
   let fetched = 0;
   let done = 0;
   let stoppedEarly = false;
   let rateLimited = false;
+  let consecutive429s = 0;
+  let latestRateRemaining: number | null = null;
+  let nextLaunchAt = Date.now();
 
-  for (let i = 0; i < queue.length; i += BATCH_SIZE) {
-    if (signal?.aborted) {
-      stoppedEarly = true;
-      break;
+  const flush = (force = false) => {
+    const now = Date.now();
+    if (!force && pendingSinceFlush < 6 && now - lastFlushTime < 1200) {
+      return;
     }
+    if (pendingSinceFlush === 0 && !force) return;
+    saveCountryCache(cache);
+    const batchSnapshot = pendingUpdates;
+    pendingUpdates = {};
+    pendingSinceFlush = 0;
+    lastFlushTime = now;
+    onBatch?.(batchSnapshot, done, queue.length, fetched);
+  };
 
-    const batch = queue.slice(i, i + BATCH_SIZE);
-    let minRateRemaining: number | null = null;
-    let hit429 = false;
-    const batchUpdates: Record<number, string> = {};
+  const getLaunchSpacingMs = (): number => {
+    if (token) {
+      if (latestRateRemaining !== null && latestRateRemaining <= 6) return 2400;
+      if (latestRateRemaining !== null && latestRateRemaining <= 15) return 1000;
+      return 350;
+    }
+    if (latestRateRemaining !== null && latestRateRemaining <= 6) return 3000;
+    return 1800;
+  };
 
-    const results = await Promise.all(
-      batch.map((releaseId) => fetchReleaseDetailsWithMeta(releaseId, token, signal))
-    );
+  const worker = async () => {
+    while (!signal?.aborted && !rateLimited) {
+      const myIndex = nextIndex;
+      if (myIndex >= queue.length) break;
+      nextIndex += 1;
 
-    results.forEach((result, idx) => {
-      const releaseId = batch[idx];
+      const spacing = getLaunchSpacingMs();
+      const now = Date.now();
+      const scheduledAt = Math.max(now, nextLaunchAt);
+      nextLaunchAt = scheduledAt + spacing;
+      const waitMs = scheduledAt - now;
+      if (waitMs > 0) {
+        await pauseWithSignal(waitMs, signal);
+        if (signal?.aborted || rateLimited) break;
+      }
+
+      const releaseId = queue[myIndex];
+      const result = await fetchReleaseDetailsWithMeta(releaseId, token, signal);
+
       if (result.rateRemaining !== null) {
-        minRateRemaining =
-          minRateRemaining === null ? result.rateRemaining : Math.min(minRateRemaining, result.rateRemaining);
+        latestRateRemaining = result.rateRemaining;
       }
+
+      if (signal?.aborted) {
+        stoppedEarly = true;
+        break;
+      }
+
       if (result.status === 429) {
-        hit429 = true;
-        return;
+        consecutive429s += 1;
+        if (consecutive429s >= 2) {
+          rateLimited = true;
+          stoppedEarly = true;
+          break;
+        }
+        nextLaunchAt = Math.max(nextLaunchAt, Date.now() + (result.retryAfterMs || 4000));
+        continue;
       }
+
+      consecutive429s = 0;
+
       if (result.details) {
         const country = sanitizeCountryValue(result.details.country);
         cache[String(releaseId)] = country;
         if (country) {
           updated[releaseId] = country;
-          batchUpdates[releaseId] = country;
-          fetched++;
+          pendingUpdates[releaseId] = country;
+          fetched += 1;
         }
       } else if (result.status === 404) {
         cache[String(releaseId)] = '';
       }
-      done++;
-    });
 
-    saveCountryCache(cache);
-    onBatch?.(batchUpdates, done, queue.length);
-
-    if (hit429) {
-      rateLimited = true;
-      stoppedEarly = true;
-      break;
+      done += 1;
+      pendingSinceFlush += 1;
+      flush(false);
     }
+  };
 
-    if (i + BATCH_SIZE < queue.length && !signal?.aborted) {
-      // Gentle Discogs rate limiting tuned to X-Discogs-Ratelimit-Remaining
-      const baseDelay = token ? 1100 : 2500;
-      const adaptiveDelay =
-        minRateRemaining !== null && minRateRemaining <= 6
-          ? Math.max(baseDelay, 3800)
-          : minRateRemaining !== null && minRateRemaining <= 15
-          ? Math.max(baseDelay, 2000)
-          : baseDelay;
-      await pause(adaptiveDelay);
-    }
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, queue.length) }, () => worker())
+  );
+
+  if (signal?.aborted) {
+    stoppedEarly = true;
   }
+
+  flush(true);
 
   return { fetched, updated, stoppedEarly, rateLimited };
 }
