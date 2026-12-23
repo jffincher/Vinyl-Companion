@@ -171,30 +171,34 @@ export async function fetchMissingCountriesProgressively(params: {
   token?: string;
   signal?: AbortSignal;
   onBatch?: (updates: Record<number, string>, done: number, total: number, fetched: number) => void;
+  onCooldown?: (cooldownSeconds: number | null) => void;
 }): Promise<FetchCountriesResult> {
-  const { releaseIds, token, signal, onBatch } = params;
+  const { releaseIds, token, signal, onBatch, onCooldown } = params;
   const cache = { ...loadCountryCache() };
   const cleanIds = Array.from(new Set(releaseIds.filter((id) => Number.isFinite(id) && id > 0)));
   const queue = cleanIds.filter((id) => !(String(id) in cache));
+  const totalCount = queue.length;
 
-  if (queue.length === 0) {
+  if (totalCount === 0) {
     return { fetched: 0, updated: {}, stoppedEarly: false, rateLimited: false };
   }
 
-  const concurrency = token ? 4 : 2;
+  // Steady pacing keeps throughput right under Discogs' rolling 60/min (token) or 25/min (guest) cap
+  const concurrency = token ? 2 : 1;
   const updated: Record<number, string> = {};
   let pendingUpdates: Record<number, string> = {};
   let pendingSinceFlush = 0;
   let lastFlushTime = Date.now();
 
-  let nextIndex = 0;
   let fetched = 0;
   let done = 0;
   let stoppedEarly = false;
   let rateLimited = false;
-  let consecutive429s = 0;
   let latestRateRemaining: number | null = null;
   let nextLaunchAt = Date.now();
+  let cooldownUntil = 0;
+  let cooldownsWithoutProgress = 0;
+  let coolingNotified = false;
 
   const flush = (force = false) => {
     const now = Date.now();
@@ -207,24 +211,44 @@ export async function fetchMissingCountriesProgressively(params: {
     pendingUpdates = {};
     pendingSinceFlush = 0;
     lastFlushTime = now;
-    onBatch?.(batchSnapshot, done, queue.length, fetched);
+    onBatch?.(batchSnapshot, done, totalCount, fetched);
   };
 
   const getLaunchSpacingMs = (): number => {
     if (token) {
-      if (latestRateRemaining !== null && latestRateRemaining <= 6) return 2400;
-      if (latestRateRemaining !== null && latestRateRemaining <= 15) return 1000;
-      return 350;
+      if (latestRateRemaining !== null && latestRateRemaining <= 6) return 3000;
+      if (latestRateRemaining !== null && latestRateRemaining <= 15) return 1600;
+      return 1050;
     }
-    if (latestRateRemaining !== null && latestRateRemaining <= 6) return 3000;
-    return 1800;
+    if (latestRateRemaining !== null && latestRateRemaining <= 6) return 4500;
+    return 2500;
+  };
+
+  const waitIfCoolingDown = async () => {
+    while (!signal?.aborted && !rateLimited && cooldownUntil > Date.now()) {
+      const remainingMs = cooldownUntil - Date.now();
+      if (!coolingNotified) {
+        coolingNotified = true;
+        onCooldown?.(Math.max(1, Math.ceil(remainingMs / 1000)));
+      }
+      await pauseWithSignal(Math.min(remainingMs, 1000), signal);
+      if (cooldownUntil > Date.now() && !signal?.aborted) {
+        onCooldown?.(Math.max(1, Math.ceil((cooldownUntil - Date.now()) / 1000)));
+      }
+    }
+    if (coolingNotified && cooldownUntil <= Date.now()) {
+      coolingNotified = false;
+      onCooldown?.(null);
+    }
   };
 
   const worker = async () => {
     while (!signal?.aborted && !rateLimited) {
-      const myIndex = nextIndex;
-      if (myIndex >= queue.length) break;
-      nextIndex += 1;
+      await waitIfCoolingDown();
+      if (signal?.aborted || rateLimited) break;
+
+      const releaseId = queue.shift();
+      if (releaseId === undefined) break;
 
       const spacing = getLaunchSpacingMs();
       const now = Date.now();
@@ -233,10 +257,18 @@ export async function fetchMissingCountriesProgressively(params: {
       const waitMs = scheduledAt - now;
       if (waitMs > 0) {
         await pauseWithSignal(waitMs, signal);
-        if (signal?.aborted || rateLimited) break;
+        if (signal?.aborted || rateLimited) {
+          queue.unshift(releaseId);
+          break;
+        }
       }
 
-      const releaseId = queue[myIndex];
+      await waitIfCoolingDown();
+      if (signal?.aborted || rateLimited) {
+        queue.unshift(releaseId);
+        break;
+      }
+
       const result = await fetchReleaseDetailsWithMeta(releaseId, token, signal);
 
       if (result.rateRemaining !== null) {
@@ -244,22 +276,31 @@ export async function fetchMissingCountriesProgressively(params: {
       }
 
       if (signal?.aborted) {
+        queue.unshift(releaseId);
         stoppedEarly = true;
         break;
       }
 
       if (result.status === 429) {
-        consecutive429s += 1;
-        if (consecutive429s >= 2) {
-          rateLimited = true;
-          stoppedEarly = true;
-          break;
+        // Re-queue so this release is never skipped, then coordinate a shared cooldown across all workers
+        queue.push(releaseId);
+        const alreadyCooling = cooldownUntil > Date.now();
+        if (!alreadyCooling) {
+          cooldownsWithoutProgress += 1;
+          if (cooldownsWithoutProgress >= 6) {
+            rateLimited = true;
+            stoppedEarly = true;
+            break;
+          }
+          const baseCooldownMs = Math.min(62_000, Math.max(15_000, result.retryAfterMs || 15_000));
+          cooldownUntil = Date.now() + baseCooldownMs;
+          nextLaunchAt = cooldownUntil;
         }
-        nextLaunchAt = Math.max(nextLaunchAt, Date.now() + (result.retryAfterMs || 4000));
+        flush(true);
         continue;
       }
 
-      consecutive429s = 0;
+      cooldownsWithoutProgress = 0;
 
       if (result.details) {
         const country = sanitizeCountryValue(result.details.country);
@@ -280,8 +321,10 @@ export async function fetchMissingCountriesProgressively(params: {
   };
 
   await Promise.all(
-    Array.from({ length: Math.min(concurrency, queue.length) }, () => worker())
+    Array.from({ length: Math.min(concurrency, totalCount) }, () => worker())
   );
+
+  onCooldown?.(null);
 
   if (signal?.aborted) {
     stoppedEarly = true;

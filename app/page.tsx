@@ -611,6 +611,15 @@ export default function App() {
             handleCountriesUpdated(batchUpdates);
           }
         },
+        onCooldown: (sec) => {
+          if (sec === null) {
+            setCountryScanStatus('');
+          } else {
+            setCountryScanStatus(
+              `Discogs rate limit pause — resuming automatically in ${sec}s...`
+            );
+          }
+        },
       });
 
       if (result.rateLimited) {
@@ -1251,42 +1260,9 @@ export default function App() {
                     </div>
                 </div>
 
-                {/* Sub-toolbar: Format Dropdown Selector, Duplicates, Country of Issue, and Results count */}
+                {/* Sub-toolbar: Duplicates and Country of Issue */}
                 <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap sm:flex-nowrap">
                     <div className="flex items-center gap-1.5 flex-1 min-w-0 flex-wrap">
-                        {/* Format Dropdown Selector */}
-                        <div className="relative flex items-center">
-                            <select
-                                value={selectedFormat}
-                                onChange={(e) => {
-                                    triggerHaptic('selection');
-                                    setSelectedFormat(e.target.value);
-                                }}
-                                className="bg-primary-900 border border-primary-800 text-primary-300 text-[10px] font-black uppercase tracking-wider rounded-xl px-2.5 py-1.5 appearance-none pr-6 focus:outline-none focus:border-primary-500 cursor-pointer"
-                            >
-                                <option value="all">All Formats ({collection.length})</option>
-                                <option value="picture_disc">📀 Picture Discs ({formatStats.pictureDiscs})</option>
-                                <option value="7_inch">7&quot; Singles - All ({formatStats.sevenInch})</option>
-                                <option value="12_inch">12&quot; Singles ({formatStats.twelveInch})</option>
-                                <option value="soundtracks">Soundtracks ({formatStats.soundtracks})</option>
-                                <option value="compilations">Compilations ({formatStats.compilations})</option>
-                                <option value="vinyl">Vinyl / LP ({formatStats.vinyl})</option>
-                                <option value="cassette">Cassette ({formatStats.cassette})</option>
-                                <option value="cd">CD ({formatStats.cd})</option>
-                                {formatStats.uniqueFormats.map(([fmt, count]) => {
-                                    const lower = fmt.toLowerCase();
-                                    if (lower.includes('picture disc') || lower === 'vinyl' || lower === 'lp' || lower === 'cassette' || lower === 'cd') return null;
-                                    return (
-                                        <option key={fmt} value={fmt}>
-                                            {fmt} ({count})
-                                        </option>
-                                    );
-                                })}
-                            </select>
-                            <div className="absolute right-2 pointer-events-none text-primary-500 text-[8px]">
-                                ▼
-                            </div>
-                        </div>
 
                         {/* Duplicates toggle */}
                         <button 
@@ -1334,26 +1310,6 @@ export default function App() {
                             </button>
                         )}
                     </div>
-
-                    <div className="flex items-center gap-1.5 flex-shrink-0">
-                        {selectedCountry !== 'ALL' && (
-                            <button
-                                onClick={() => {
-                                    triggerHaptic('light');
-                                    setSelectedCountry('ALL');
-                                }}
-                                className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-purple-300 bg-purple-950/60 hover:bg-purple-900/60 border border-purple-500/40 px-2 py-1 rounded-lg transition-colors"
-                            >
-                                <span className="max-w-[80px] truncate">
-                                    {selectedCountry === UNKNOWN_COUNTRY_FILTER ? 'Unknown' : selectedCountry}
-                                </span>
-                                <X className="h-2.5 w-2.5" />
-                            </button>
-                        )}
-                        <span className="text-[10px] font-black text-primary-500 uppercase tracking-widest">
-                            {filteredCollection.length} {filteredCollection.length === 1 ? 'Disc' : 'Discs'}
-                        </span>
-                    </div>
                 </div>
 
                 {/* Non-blocking background country scan indicator */}
@@ -1370,7 +1326,11 @@ export default function App() {
                             <Loader2 className="w-3.5 h-3.5 text-purple-300 animate-spin flex-shrink-0" />
                             <div className="min-w-0 flex-1">
                                 <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-purple-200">
-                                    <span className="truncate">Loading countries in background</span>
+                                    <span className="truncate">
+                                        {countryScanStatus && countryScanStatus.includes('resuming automatically')
+                                            ? countryScanStatus
+                                            : 'Loading countries in background'}
+                                    </span>
                                     <span className="flex-shrink-0 text-purple-300">
                                         {countryScanProgress.done}/{countryScanProgress.total}
                                     </span>

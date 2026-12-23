@@ -124,7 +124,7 @@ export const CountryFilterModal: React.FC<CountryFilterModalProps> = ({
                   {isFetching
                     ? 'Runs in the background — you can close this window and keep browsing.'
                     : hasToken
-                    ? 'Cached locally forever once fetched (4 parallel requests with token).'
+                    ? 'Cached locally forever — paced to Discogs limit with auto-resume.'
                     : 'Add a Discogs token in Settings for ~2.5× faster country loading.'}
                 </p>
               </div>
